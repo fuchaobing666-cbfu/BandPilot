@@ -1,7 +1,8 @@
 <template>
   <scrollview class="page" scroll-direction="vertical" show-scrollbar="false" ontouchstart="onPageTouchStart" ontouchmove="onPageTouchMove" ontouchend="onPageTouchEnd">
     <div class="inner">
-    <div class="recwrap" if="{{ recording && !gestureMode }}">
+    <div class="mainwrap" if="{{ !gestureMode }}">
+    <div class="recwrap" if="{{ recording }}">
       <div class="recpill" onclick="stopRecord">
         <div class="recdot"></div>
         <text class="rectitle">录屏中</text>
@@ -9,7 +10,7 @@
         <text class="recstop">停止</text>
       </div>
     </div>
-    <div class="topbar" if="{{ !gestureMode }}">
+    <div class="topbar">
       <div class="brandbox">
         <div class="brandrow">
           <text class="brand">腕舵</text>
@@ -22,7 +23,7 @@
       </div>
     </div>
 
-    <div class="tiles" if="{{ !gestureMode }}">
+    <div class="tiles">
       <div class="tile" if="{{ showBattery }}" style="width: {{ tileWidth }};">
         <div class="trow">
           <text class="tlabel">电量</text>
@@ -73,7 +74,7 @@
       </div>
     </div>
 
-    <div class="mcard" if="{{ musicOn && !gestureMode }}">
+    <div class="mcard" if="{{ musicOn }}">
       <div class="mhead">
         <text class="mapp" if="{{ musicAppName }}">{{ musicAppName }}</text>
         <text class="mstate">{{ musicStateText }}</text>
@@ -87,7 +88,7 @@
       </div>
     </div>
 
-    <div class="grid" if="{{ !gestureMode }}">
+    <div class="grid">
       <text class="btn" if="{{ showMediaDown }}" style="width: {{ btnWidth }};" onclick="cmdMediaDown">媒体 −</text>
       <text class="btn" if="{{ showMediaUp }}" style="width: {{ btnWidth }};" onclick="cmdMediaUp">媒体 ＋</text>
       <text class="btn" if="{{ showRingDown }}" style="width: {{ btnWidth }};" onclick="cmdRingDown">铃声 −</text>
@@ -103,6 +104,12 @@
       <text class="btn" if="{{ showGesture }}" style="width: {{ btnWidth }}; background-color: rgba(151,196,89,0.18);" onclick="cmdGesture">手势</text>
       <text class="btn" if="{{ showApps }}" style="width: {{ btnWidth }}; background-color: rgba(122,168,255,0.16);" onclick="openApps">应用</text>
       <text class="btn" if="{{ showCall }}" style="width: {{ btnWidth }}; background-color: rgba(127,224,208,0.18);" onclick="openCall">通讯</text>
+    </div>
+
+    <div class="footer">
+      <text class="status">{{ statusText }}</text>
+      <text class="refresh" onclick="refresh">刷新</text>
+    </div>
     </div>
 
     <div class="gpad" if="{{ gestureMode }}">
@@ -175,11 +182,6 @@
         <text class="gsstate">{{ loopStateText }}</text>
         <text class="gscalib" onclick="startCalib">校准屏幕 {{ padW }}×{{ padTouchH }}</text>
       </div>
-    </div>
-
-    <div class="footer" if="{{ !gestureMode }}">
-      <text class="status">{{ statusText }}</text>
-      <text class="refresh" onclick="refresh">刷新</text>
     </div>
     </div>
   </scrollview>
@@ -1293,6 +1295,11 @@ export default {
 }
 
 .inner {
+  flex-direction: column;
+}
+
+.mainwrap {
+  width: 100%;
   flex-direction: column;
 }
 
