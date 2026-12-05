@@ -67,6 +67,15 @@ class BridgeService : Service() {
 
     companion object {
         private const val TAG = "BandBridge"
+
+        /**
+         * 手环端自报的版本（diag 里的 ver=xxx）。
+         * 手环读不到自己的 versionCode，只报 versionName，所以这里也只存 name；
+         * 关于页直接显示它，省得每发一版手环就在手机端改一次常量。
+         */
+        @Volatile
+        var bandVer: String = ""
+            private set
         /** 节点轮询间隔：5 秒足够快，又不至于把 Wearable 服务问烦 */
         private const val NODE_CHECK_MS = 5_000L
         private const val CHANNEL_ID = "bandbridge"
@@ -1047,11 +1056,15 @@ class BridgeService : Service() {
                 // 手环上点"播放"但目标 App 没在跑：把它叫起来并开始放
                 "music_wake" -> handleMusicWake()
                 // 手环状态机诊断：只记日志，刻意不回 ack（回包会触发手环 markReady 污染诊断）
-                "diag" -> AppLog.i(
-                    TAG,
-                    "BAND-DIAG seq=${json.optInt("seq", -1)} st=${json.optString("st", "")} " +
-                        "gap=${json.optInt("gap", -1)} msg=${json.optString("msg", "")}"
-                )
+                "diag" -> {
+                    val msg = json.optString("msg", "")
+                    rememberBandVer(msg)
+                    AppLog.i(
+                        TAG,
+                        "BAND-DIAG seq=${json.optInt("seq", -1)} st=${json.optString("st", "")} " +
+                            "gap=${json.optInt("gap", -1)} msg=$msg"
+                    )
+                }
                 else -> {
                     AppLog.w(TAG, "unknown action: $action")
                     sendAck("unknown:$action")
@@ -1615,6 +1628,16 @@ class BridgeService : Service() {
             AppLog.w(TAG, "brightness failed", e)
             "brightness:error:${e.message ?: "unknown"}"
         }
+    }
+
+    /** 从 diag 的 msg 里抓 ver=xxx（手环在 onShow 和配置回执里各带一次） */
+    private fun rememberBandVer(msg: String) {
+        val i = msg.indexOf("ver=")
+        if (i < 0) return
+        val rest = msg.substring(i + 4)
+        val end = rest.indexOf('|')
+        val v = (if (end >= 0) rest.substring(0, end) else rest).trim()
+        if (v.isNotEmpty() && v != bandVer) bandVer = v
     }
 
     private fun sendAck(msg: String) {

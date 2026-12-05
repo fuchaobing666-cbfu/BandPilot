@@ -2150,7 +2150,7 @@ class MainActivity : Activity() {
         val about = card(parent, "关于与支持")
         about.addView(infoRow("项目名称", "BandPilot 腕舵"), topMargin(dp(6)))
         about.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), match())
-        about.addView(infoRow("手环版本", "1.0.0beta（38）"), match())
+        about.addView(infoRow("手环版本", BridgeService.bandVer.ifBlank { "未上报（手环没连）" }), match())
         about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), match())
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
