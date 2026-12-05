@@ -2252,7 +2252,9 @@ class MainActivity : Activity() {
                 "JetBrains Annotations 13.0\n" +
                 "Apache License 2.0 · JetBrains\n\n" +
                 "另外打包了不开源的组件：\n" +
-                "小米穿戴 SDK 1.4 — 小米官方组件，负责与手环通信，以 AAR 形式随包提供。\n\n" +
+                "小米穿戴 SDK 1.4 — 小米官方组件，负责与手环通信，以 AAR 形式随包提供。" +
+                "版权与使用条款归小米，本项目只调用它对外暴露的接口，未改动其实现；" +
+                "个人自用，商用请自行从小米官方渠道获取 SDK 与授权。\n\n" +
                 "上手阶段参考了 youshen2 的 com.bandbbs.ebook 与 com.bandbbs.ebook-android，手环侧 interconnect 写法和 SDK 调用方式来自这两个项目，一并致谢。\n\n" +
                 "手环端是自研的 Vela 快应用，没有打包第三方库；Vela 框架由手环系统自带。",
             listOf("知道了" to {})

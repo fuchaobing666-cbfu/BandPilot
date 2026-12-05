@@ -95,7 +95,7 @@ npm run build                 # 产物 quickapp/dist/*.rpk
 | `quickapp/src/` | 手环页面、`interconnect` 封装、图标 |
 | `quickapp/tools/` | 图标生成脚本 |
 | `android/app/src/` | 手机端 Kotlin 源码、Manifest、res |
-| `android/app/libs/` | 本地 AAR 依赖（小米穿戴 SDK 1.4） |
+| `android/app/libs/` | 本地 AAR 依赖（小米穿戴 SDK 1.4，闭源，版权归小米） |
 | `tools/` | 跨端脚本 |
 | `docs/` | 部署、仓库规则、工程笔记、迭代记录 |
 
@@ -141,7 +141,15 @@ pwsh tools/pull-logs.ps1 -Lines 120
 | [AndroidX Annotation](https://developer.android.com/jetpack/androidx) 1.3.0 | Apache-2.0 | Shizuku 的传递依赖 |
 | [JetBrains Annotations](https://github.com/JetBrains/java-annotations) 13.0 | Apache-2.0 | Kotlin 标准库的传递依赖 |
 
-随包分发但不开源：小米穿戴 SDK 1.4，小米官方组件，负责与手环通信，以 AAR 形式放在 `android/app/libs/`。
+随包分发但不开源：小米穿戴 SDK 1.4，小米官方组件，负责与手环通信，以 AAR 形式放在 `android/app/libs/`。版权与使用条款归小米，详见下一节。
+
+### 关于小米穿戴 SDK
+
+`android/app/libs/xms-wearable-lib_1.4_release.aar` 是小米的闭源组件，**版权属于小米**。本项目只调用它对外暴露的接口，没有改动、也没有反编译其实现。
+
+它跟着仓库一起放着，是为了代码 clone 下来能直接编译通过，**不是**把它当作开源项目再分发，也不对它主张任何权利。
+
+个人研究、自用没问题；商用或对外发布产品，请自行从小米官方渠道获取 SDK 与授权，按官方条款使用。如果小米方面认为这种放置方式不妥，知会一声即删。
 
 上手阶段参考过的项目：
 
