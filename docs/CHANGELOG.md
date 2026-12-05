@@ -888,8 +888,26 @@ inset_x = 150 → 可操控区 x ∈ [150, 1290]
 
 > 手环仍是 38，手机端 48 → 49，协议无改动。
 
-ndroid/app/libs/xms-wearable-lib_1.4_release.aar 是小米闭源组件，随源码库公开后需要在文档侧把边界说清楚。选的是「保留 + 说明」，不动 git 历史。
+android/app/libs/xms-wearable-lib_1.4_release.aar 是小米闭源组件，随源码库公开后需要在文档侧把边界说清楚。选的是「保留 + 说明」，不动 git 历史。
 
 - README 新增「关于小米穿戴 SDK」一节：版权属于小米，本项目只调用其对外接口、未改动实现；放在仓库里是让 clone 下来能直接编译，不主张任何权利；个人自用可以，商用请自行从小米官方渠道取 SDK 与授权；小米若认为不妥，知会即删。
 - README 目录表该行标注「闭源，版权归小米」。
 - 应用内「开放源代码许可」弹窗同步同一段话。
+
+# 2026-12-05 深夜 · 1.0.0beta：关于页读实测手环版本（手机 51）+ 首发 GitHub Release
+
+> 手环仍是 38，手机端 49 → 51，协议无改动。50 是本地中间构建，改完后整包被手环改动回退带走，补回提交时一并跳到 51。
+
+## 手环版本号不再写死
+
+关于页「手环版本」原来固定 `1.0.0beta（38）`，手环每发一版就得在手机端改一次常量，漏改就写错。
+
+手环读不到自己的 versionCode，diag 里只带 `ver=<versionName>`。`BridgeService` 收 `diag` 时用 `rememberBandVer()` 从 `msg` 里抓 `ver=`，存进 `@Volatile bandVer`（手环在 `onShow` 和配置回执里各带一次）；关于页直接显示它，空值显示「未上报（手环没连）」。
+
+`diag` 分支仍然刻意不回 ack，避免触发手环 `markReady` 污染状态机诊断。
+
+## GitHub Release
+
+- 标签 `v1.0.0-beta.1` 指向本版；首发 Release 附件为 `BandPilot-phone-1.0.0beta.apk` 与 `BandPilot-band-1.0.0beta.rpk`，标注 prerelease。
+- 附件名用 ASCII，中文名在 Windows 下经 gh 传参会被截断成 `-.-1.0.0beta.apk`；显示 label 仍是中文。
+- README 顶部版本行对齐为手环 38 / 手机 51，并补发布页入口。
