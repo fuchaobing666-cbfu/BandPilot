@@ -128,12 +128,30 @@ pwsh tools/pull-logs.ps1 -Lines 120
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — 版本记录
 - [docs/REPOSITORY-RULES.md](docs/REPOSITORY-RULES.md) — 目录约定与入库边界
 
-## 参考
+## 依赖与致谢
 
-- 手环端 interconnect 用法：`https://github.com/youshen2/com.bandbbs.ebook`
-- 手机端 SDK：`https://github.com/youshen2/com.bandbbs.ebook-android`
-- Vela 快应用文档：`https://iot.mi.com/vela/quickapp/zh/`
-- Shizuku：`https://github.com/RikkaApps/Shizuku`
+这个项目能用起来，靠的是下面这些人和项目，谢谢他们。
+
+随包分发的开源库：
+
+| 项目 | 许可 | 用在哪 |
+|---|---|---|
+| [Kotlin 标准库](https://github.com/JetBrains/kotlin) 2.1.20 | Apache-2.0 | 手机端整个用 Kotlin 写，运行时依赖它 |
+| [Shizuku](https://github.com/RikkaApps/Shizuku) API / Provider 13.1.5 | Apache-2.0 | 借 shell 身份执行系统命令，音量、亮度、开关类控制靠它 |
+| [AndroidX Annotation](https://developer.android.com/jetpack/androidx) 1.3.0 | Apache-2.0 | Shizuku 的传递依赖 |
+| [JetBrains Annotations](https://github.com/JetBrains/java-annotations) 13.0 | Apache-2.0 | Kotlin 标准库的传递依赖 |
+
+随包分发但不开源：小米穿戴 SDK 1.4，小米官方组件，负责与手环通信，以 AAR 形式放在 `android/app/libs/`。
+
+上手阶段参考过的项目：
+
+- [youshen2/com.bandbbs.ebook](https://github.com/youshen2/com.bandbbs.ebook) — 手环侧 `interconnect` 的写法来自这里
+- [youshen2/com.bandbbs.ebook-android](https://github.com/youshen2/com.bandbbs.ebook-android) — 手机侧 SDK 调用方式与 AAR 来源
+- [Vela 快应用文档](https://iot.mi.com/vela/quickapp/zh/) — 官方文档，大量布局与生命周期结论出自这里
+
+开发期工具链（不打进安装包）：`aiot-toolkit`、`@aiot-toolkit/velasim`、Gradle、Android Gradle Plugin。
+
+手环端是自研的 Vela 快应用，没有打包第三方库；Vela 框架由手环系统自带。
 
 ## 反馈
 

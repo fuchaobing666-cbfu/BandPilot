@@ -841,3 +841,45 @@ inset_x = 150 → 可操控区 x ∈ [150, 1290]
 ## 清理
 
 - 删除 `debug/`（336 MB 截图/dump/历史包/反编译目录）、`logs/`、`.workbuddy/`、双端构建目录、手环端死源码；`.workbuddy/memory` 里的平台踩坑结论已整理进 `docs/工程笔记.md`。
+
+# 2026-12-05 傍晚 · 1.0.0beta 补丁：修手势面板返回后主页布局上下颠倒
+
+> 手环 versionCode 38，手机端不变（47），协议无改动。
+
+## 现象
+
+从主页进「手势」面板再点关闭退回主页，主页各组件上下顺序颠倒。
+
+## 根因与改法
+
+主页原来把顶部栏 / 状态卡 / 音乐卡 / 按钮网格 / 底栏分别挂了 6 个独立的 `if="{{ !gestureMode }}"`，手势面板是夹在它们中间的另一个条件节点。手势开关一次，Vela 会销毁并重建这一整串条件兄弟节点；条件节点批量重建时子节点顺序没有按原文档流复位，表现为主页上下颠倒。
+
+- 主页整块收进单个 `.mainwrap` 条件容器（`if="{{ !gestureMode }}"`），内部子节点不再参与条件销毁/重建；手势面板作为唯一另一个条件兄弟。
+- 录屏条、音乐卡的显隐仍走各自原有条件，只是外层不再叠 `!gestureMode`。
+- 手环 versionCode 37 → 38，便于 AstroBox 识别为更新包。
+
+# 2026-12-05 晚 · 1.0.0beta 补丁：内缩数值不刷新 + 许可清单补全（手机 48）
+
+> 手环仍是 38，手机端 47 → 48，协议无改动。
+
+## 内缩改完「手机可操控区」不动
+
+现象：设置里「内缩（左右 / 上下）」填 400，右侧可操控区显示 640 × 3200（1440 屏，正确）；改成 500，左侧数字变成 500 / 0，右侧可操控区还是 640 × 3200。
+
+根因：`renderSizes()` 里可操控区宽高取自 `GestureTools.usableRect()`，而它读的是 SharedPreferences 的 `inset_x_v1` / `inset_y_v1`；`editInset()` 只改内存字段 `insetX` / `insetY`，要到「保存并同步」才写盘。所以左列跟着内存变，右列永远慢一拍。
+
+改法：`renderSizes()` 直接用内存值算 `w - insetX*2`、`h - insetY*2`，并复用与 `editInset()` 相同的 `coerceIn(0, 半边-1)` 边界，显示与实际注入坐标一致。
+
+## 开放源代码许可
+
+原文末句「除上述组件外，本应用未打包其它第三方开源库」是错的：Kotlin 标准库、Shizuku 的 aidl/shared、AndroidX Annotation、JetBrains Annotations 都在包里。
+
+按 `gradle :app:dependencies --configuration releaseRuntimeClasspath` 与实际 dex 复核后重写：
+
+- 随包开源：Kotlin 标准库 2.1.20、Shizuku API/Provider 13.1.5（Apache-2.0）
+- 随包闭源：小米穿戴 SDK 1.4（AAR）
+- 传递依赖：AndroidX Annotation 1.3.0、JetBrains Annotations 13.0
+- 借鉴来源：`youshen2/com.bandbbs.ebook`、`com.bandbbs.ebook-android`
+
+文案改为致谢口吻（「感谢它们的作者与社区」），不再自我标榜。README 的「参考」段同步改成「依赖与致谢」，补齐缺失项与开发期工具链。关于页该项标签从「3 项 ›」改为「致谢 ›」，手环版本行同步为 38。
+

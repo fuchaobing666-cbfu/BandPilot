@@ -1812,11 +1812,14 @@ class MainActivity : Activity() {
     private fun renderSizes() {
         padSizeText.text = "$padW × $padTouchH"
         val (w, h) = GestureTools.screenSize(this)
-        val r = GestureTools.usableRect(this, w, h)
-        val uw = r[2] - r[0]
-        val uh = r[3] - r[1]
-        screenSizeText.text = if (insetX == 0 && insetY == 0) "$w × $h（全屏）" else "$uw × $uh"
-        insetXText.text = "$insetX / $insetY px"
+        // 必须按内存里的 insetX/insetY 算，不能走 GestureTools.usableRect()：
+        // 那个读的是 prefs，而改动要等「保存并同步」才写盘，于是改完数字可操控区不动。
+        val ix = insetX.coerceIn(0, w / 2 - 1)
+        val iy = insetY.coerceIn(0, h / 2 - 1)
+        val uw = (w - ix * 2).coerceAtLeast(1)
+        val uh = (h - iy * 2).coerceAtLeast(1)
+        screenSizeText.text = if (ix == 0 && iy == 0) "$w × $h（全屏）" else "$uw × $uh"
+        insetXText.text = "$ix / $iy px"
     }
 
     private fun editInset() {
@@ -2147,11 +2150,11 @@ class MainActivity : Activity() {
         val about = card(parent, "关于与支持")
         about.addView(infoRow("项目名称", "BandPilot 腕舵"), topMargin(dp(6)))
         about.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), match())
-        about.addView(infoRow("手环版本", "1.0.0beta（37）"), match())
+        about.addView(infoRow("手环版本", "1.0.0beta（38）"), match())
         about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), match())
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
-        about.addView(tapRow("开放源代码许可", "3 项 ›") { showLicenses() }, match())
+        about.addView(tapRow("开放源代码许可", "致谢 ›") { showLicenses() }, match())
         about.addView(tapRow("隐私与免责声明", "查看 ›") { showPrivacyDoc() }, match())
 
         parent.addView(TextView(this).apply {
@@ -2230,13 +2233,28 @@ class MainActivity : Activity() {
         )
     }
 
+    /**
+     * 开源许可是用来道谢和交代借鉴来源的，不是拿来摆资格。
+     * 内容分三段：随包分发的开源库 → 随包分发的闭源组件 → 借鉴过的思路。
+     */
     private fun showLicenses() {
         showGlassDialog(
             "开放源代码许可",
-            "Shizuku 13.1.5\nApache License 2.0 · github.com/RikkaApps/Shizuku\n\n" +
-                "小米穿戴 SDK 1.4\n小米官方组件，非开源，随 App 以 AAR 形式打包\n\n" +
-                "Vela 快应用框架\n手环系统内置，非本应用打包\n\n" +
-                "除上述组件外，本应用未打包其它第三方开源库。",
+            "这个应用能跑起来，靠的是下面这些开源项目，感谢它们的作者与社区。\n\n" +
+                "Kotlin 标准库 2.1.20\n" +
+                "Apache License 2.0 · JetBrains 与 Kotlin 社区\n" +
+                "应用本身用 Kotlin 写，运行时依赖它。\n\n" +
+                "Shizuku API / Provider 13.1.5\n" +
+                "Apache License 2.0 · github.com/RikkaApps/Shizuku\n" +
+                "借 shell 身份执行系统命令，音量、亮度、开关这类控制靠它。\n\n" +
+                "AndroidX Annotation 1.3.0\n" +
+                "Apache License 2.0 · Android Open Source Project\n\n" +
+                "JetBrains Annotations 13.0\n" +
+                "Apache License 2.0 · JetBrains\n\n" +
+                "另外打包了不开源的组件：\n" +
+                "小米穿戴 SDK 1.4 — 小米官方组件，负责与手环通信，以 AAR 形式随包提供。\n\n" +
+                "上手阶段参考了 youshen2 的 com.bandbbs.ebook 与 com.bandbbs.ebook-android，手环侧 interconnect 写法和 SDK 调用方式来自这两个项目，一并致谢。\n\n" +
+                "手环端是自研的 Vela 快应用，没有打包第三方库；Vela 框架由手环系统自带。",
             listOf("知道了" to {})
         )
     }
