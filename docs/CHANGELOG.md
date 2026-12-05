@@ -1,0 +1,843 @@
+# band-remote — 小米手环 10 Pro ⇄ 手机（状态面板 + 控制）
+
+手环侧 Vela 快应用 ↔ 手机侧 Bridge App，通过小米 `interconnect` 双向通信：
+- **手环页面可见时**：进入立即拉一次电量 / 媒体 / 铃声 / 亮度 / WiFi，停留期间每 30s 再拉一次
+- **手环页面退出/息屏**：定时器立即清掉，手机侧没有后台轮询，不产生状态包
+- **手环 → 手机**：音量 ± / 亮度 ± / 飞行 / 热点 / WiFi / 数据 / 锁亮屏 等控制指令，手机直接执行
+
+## 关于「必须播放音乐才能调音量」
+
+这是手环**原生音乐控制**的限制：它走 `STREAM_MUSIC` + 媒体会话，10 Pro 加了「有媒体播放才允许调」的判断（手环 7 不依赖这个）。
+
+**本 Demo 绕过了这个限制**：手机端 `BridgeService.executeVolume()` 直接调 `AudioManager.setStreamVolume(STREAM_MUSIC, next, FLAG_SHOW_UI)`，不看媒体会话。手环点音量按钮随时可生效。同时额外支持铃声音量（`volume_ring_up/down`）。
+
+## 目录结构
+
+```
+band-remote/
+├── quickapp/                  # 手环侧 Vela 快应用
+│   ├── src/manifest.json      # 包名 com.example.bandbridge，声明 system.interconnect
+│   ├── src/pages/index/index.ux   # 状态面板 + 控制按钮
+│   ├── src/utils/interconn.js    # interconnect 封装
+│   └── src/common/icon.png
+└── android/                   # 手机侧 Bridge App
+    ├── app/libs/xms-wearable-lib_1.4_release.aar
+    └── app/src/main/java/com/example/bandbridge/
+        ├── MainActivity.kt    # 启动服务 + 申请权限
+        ├── BridgeService.kt   # 收指令 / 推状态 / 执行控制
+        └── StatusCollector.kt # 电量/音量/亮度/WiFi 采集
+```
+
+## 已查证的技术事实（非猜测）
+
+- 手环侧：`import interconnect from '@system.interconnect'` → `interconnect.instance()` → `conn.send({data, success, fail})` / `conn.onmessage` / `conn.getApkStatus()`
+- 手机侧：`Wearable.getMessageApi(ctx)` → `addListener(tag, OnMessageReceivedListener)` → `onMessageReceived(nodeId, byte[])`；`NodeApi.getConnectedNodes()`；`AuthApi.checkPermission/requestPermission`
+- **两端包名和签名必须一致**，否则消息静默丢失（最常见坑）
+- 手机端 AAR 从 `youshen2/com.bandbbs.ebook-android` 提取，API 用 javap 反编译核实
+- 手环侧 API 模式来自 `youshen2/com.bandbbs.ebook`（已跑通的电子书项目）
+- 状态推送协议：`{"tag":"status","battery":{...},"volume":{...},"brightness":{...},"wifi":{...},"ts":...}`
+
+## 环境要求
+
+- 电脑：Android SDK + JDK 17
+- 手机：小米 15S Pro，USB/无线调试已开，临时 root
+- 手环：小米手环 10 Pro，已配对
+- 工具：AIoT-IDE（打包 rpk）、adb、Android Studio 或 gradle
+
+## 步骤 1：手机 Bridge App
+
+```bash
+cd band-remote/android
+./gradlew installDebug
+adb shell pm grant com.example.bandbridge android.permission.WRITE_SETTINGS
+```
+
+打开 App：
+- 点「启动 Bridge 服务」，通知栏出现常驻通知
+- 首次会弹定位权限 → **允许**（否则 WiFi 只显示「需定位权限」，看不到 SSID）
+- 亮度控制需手动开「修改系统设置」：设置 → 应用 → Band Bridge → 修改系统设置
+
+盯日志：
+
+```bash
+adb logcat -s BandBridge
+```
+
+## 步骤 2：手环快应用
+
+1. AIoT-IDE 打开 `band-remote/quickapp`
+2. `manifest.json` 里 `designWidth: 168`（对应 10 Pro 的 336px 宽屏）
+3. 打包 `.rpk`，**签名要和手机 App 一致**
+4. 装到手环（二选一）：
+   - 表盘自定义工具：设备选「小米手环 10 Pro」→ AuthKey 读取 → 蓝牙一键安装
+   - minstall：小米运动健康 → 我的 → 关于 → 连点图标导出日志 → zip 里取 `encryptKey` → 安装 rpk
+
+## 步骤 3：验证
+
+1. 手环打开「腕控 · 手机状态」，应显示四五行进度条和 WiFi
+2. 手机 logcat 每 3 秒出现一次推送（成功时静默，失败才打日志）
+3. 点手环「音量 +」，logcat 出现：
+   ```
+   I/BandBridge: volume music 7 -> 8 (max=15)
+   I/BandBridge: ack sent: ok:music=8/15
+   ```
+   **不用播放音乐也能生效** ← 这就是要验证的核心点
+4. 点「亮度 +」，出现 `I/BandBridge: brightness 128 -> 153`
+5. 手环顶部状态显示 `ok:...` 表示收到回执
+
+## 排查顺序
+
+收不到消息时依次检查：
+
+1. **包名**：手环 manifest `package` == 手机 `PEER_PACKAGE`
+2. **签名**：两端签名证书必须相同（最常见静默失败原因）
+3. **服务是否运行**：通知栏有没有常驻通知
+4. **权限**：logcat 看 `permission DEVICE_MANAGER granted=`
+5. **手环 App 是否装上**：手环应用列表找「腕控」
+6. **状态显示 `no bridge app`**：说明 `getApkStatus()` 找不到手机 companion
+7. **WiFi 显示 `no-permission`**：定位权限没给或位置服务没开
+
+## 已知限制
+
+- **手环快应用退到后台后收不到状态**，本 Demo 设计为打开 App 时显示；页面可见时每 30 秒拉一次，退出即停
+- **临时 root 重启后失效**，WRITE_SETTINGS 授权也可能被重置
+- **状态轮询间隔**：`index.ux` 里 `setInterval(..., 30000)`，改小更实时、更耗电
+- `deviceTypeList: ["band"]` 待真机验证；若打包报错可试 `"watch"`
+
+## 参考来源
+
+- 手环端 interconnect：`https://github.com/youshen2/com.bandbbs.ebook`
+- 手机端 SDK/AAR：`https://github.com/youshen2/com.bandbbs.ebook-android`
+- Vela 快应用文档：`https://iot.mi.com/vela/quickapp/zh/`
+- 双向链路实测：`https://linux.do/t/topic/2297992/4`
+
+## 2026-12-02 修复与玻璃 UI 改版（本机实测）
+
+- **配置下发修复**：此前 `MainActivity` 把勾选存成逗号串，`BridgeService.sendConfig()` 直接 `JSONArray(逗号串)` 抛 `JSONException`，配置从没生效过。现在存 JSON 数组，`readPrefArray()` 兼容旧格式。日志验证：`config sent: cols=3`，无异常。
+- **亮度**：HyperOS 里 `WRITE_SETTINGS` appop 为 `ignore`，`Settings.System.canWrite` 为 false。改为 `settings put system screen_brightness_mode 0` + `settings put system screen_brightness N`，走 Shizuku 通道；实测可写并回读成功。
+- **飞行模式 + 蓝牙**：`cmd connectivity airplane-mode enable` 会把蓝牙关掉（`curState=OFF`），原代码的 `svc bluetooth enable` 在此机返回 Success 但并不生效。现在开启飞行前若蓝牙是开的，随后循环 `cmd bluetooth_manager enable` 拉回；实测飞行模式下可保持 `curState=On` 超过 12 秒。关闭飞行时按开启前状态恢复 WiFi / 蓝牙。
+- **HyperOS 的 `svc` 只剩 power/usb/nfc**：WiFi 改 `cmd wifi set-wifi-enabled enabled|disabled`；移动数据改 Shizuku binder 调 `ITelephony.setDataEnabledForReason`（`cmd phone data` 实测不改状态）。
+- **手机端 UI**：极光渐变背景 + 半透明玻璃卡片 + Ripple 高光；所有按钮加 Toast 与带时间戳的状态行；配置推送结果由 `BridgeService` 广播回 `MainActivity`（成功/失败都能看到）。原先 RadioButton/CheckBox 继承黑字导致「手环布局」文字看不清的问题一并修掉。
+- **手环端 UI**：玻璃卡片状态块 + 三列/四列按钮（默认三列，14 个按钮一屏放得下）；按钮点击 `prompt.showToast` 反馈，失败类 ack 才弹提示。
+- **自检 shell 通道**：输出 `uid=0(root) gid=0(root) context=u:r:ksu:s0` → 本机 Shizuku 是 **KernelSU root 启动**，不是无线调试（无线调试启动时是 shell uid 2000）。
+- **产物**：APK `0.3.0`（`android/app/build/outputs/apk/debug/app-debug.apk`）；rpk `0.2.0`（已推送到手机 `/sdcard/Download/bandbridge/com.example.bandbridge.debug.0.2.0.rpk`，手环端需用 AstroBox 重新侧载覆盖）。
+
+## 2026-12-02 第二轮（布局 / 屏幕 / 多卡 / 包体）
+
+- **列数改回 1 / 2 列**：默认两列，手机端选择器改为「两列 / 一列」，旧 3/4 列配置自动回落两列。手环端 `index.ux` 根部换成 `scrollview`，一列放不下时可上下滑。
+- **新增手机状态**：
+  - `screenOn`：`PowerManager.isInteractive`，手环显示「亮屏 / 息屏」。
+  - `cellular`：按 `activeSubscriptionInfoList` 遍历每张卡，输出运营商、`level`(0-4)、`dbm`、该卡数据状态；手环用「卡1 中国广电 · 3/4」两行显示，双卡时显示两行。
+  - `READ_PHONE_STATE` 由 Bridge 启动时用 Shizuku 执行 `pm grant` 自动授予（`READ_BASIC_PHONE_STATE` 也在 manifest 声明）。没权限时明确返回 `error:no-permission`，不伪造。
+- **锁屏/亮屏合并**：按钮键 `screen`，动作前读当前屏幕状态——亮着就 `input keyevent 223` 锁，息屏就 `224` 亮。旧配置里的 `lock`/`wake` 自动迁移成 `screen`，旧 rpk 的 `lock_screen`/`wake_screen` action 仍兼容。
+- **包体**：
+  - 移除未真正使用的 `androidx.appcompat`（`ContextCompat` 换成系统 API）。
+  - release 开启 R8 + `shrinkResources`，debug 由 3.25 MB 降到 **1.06 MB**，release **157 KB**（`app/build/outputs/apk/release/app-release.apk`，用 debug 证书签名，已实测安装后配置/状态/Shizuku 自检均正常）。
+- **耗电**：
+  - 状态推送间隔改为自适应：亮屏 3s、息屏 10s；`ACTION_SCREEN_ON/OFF` 广播触发立即补推并重排下一次。
+  - 手环离线时直接跳过采样（不再每 3 秒跑电池/Telephony 查询），节点恢复时补推一次。
+  - 实测 `dumpsys batterystats`（本机 5399mAh）：整包 3.76mAh，其中前台 2.43mAh/44 分钟（调试截图占用）、后台 0.358mAh。按后台占比估算日常 <1%/天；BLE 射频开销部分记在系统蓝牙 UID，无法完全归到本 App。
+- **产物**：APK `0.4.0`（debug + release）；rpk `0.3.0` 已推送 `/sdcard/Download/bandbridge/com.example.bandbridge.debug.0.3.0.rpk`。
+
+## 2026-12-02 图标改版（rpk 0.3.1）
+
+- 保留 108×108 正圆 + 透明四角；去掉原来的近黑底 `#0F1720`。
+- 新底为薄荷→天蓝对角渐变（`#A9F2E3 → #8FB4FF`），左上柔光、外圈细高光；表体改深墨绿 `#06222A`、屏幕米白、三格电量条与 WiFi 弧同色，缩到 108 仍清晰。
+- 生成脚本与候选：`quickapp/tools/BandIcon.cs`、`quickapp/tools/icon_candidates/`（A 薄荷渐变 / B 深青 / C 藏蓝 / D 暖橙，2×2 预览 `_contact.png`）。
+- rpk：`quickapp/dist/com.example.bandbridge.debug.0.3.1.rpk`（28,503 B，已推送手机 `/sdcard/Download/bandbridge/`）。
+
+## 2026-12-02 第三轮（0.4.2 / 0.3.2：按需查询 + 开关修复 + 字号）
+
+- **状态推送改为按需**：删除固定 3s/10s 定时器、60s 观看租约、屏幕亮灭补推；只有手环进入页面发 `get_status` 或点“刷新”时才采样回包，控制动作后补推一次。后台不再产生任何 BLE 状态包。
+- **手环 UI 放大**：恢复旧版可读性（label 11 / value 12 / brand 15 / btn 13 / bar 6），状态 tile 两列 48%、单列 100%、WiFi 整行；应用列表页字号/行高同步放大；页面保留 scrollview。
+- **媒体/铃声统一百分比**：不再显示 0/150 与 0/15，两个都输出 `Math.round(value*100/max)+'%'`，铃声保留 静音/振动 后缀。
+- **WiFi 状态**：连接判断改用 `ConnectivityManager` + `NetworkCapabilities.TRANSPORT_WIFI`（不再用被脱敏的 networkId）；SSID 为空时用 `cmd wifi status` 兜底；信号 `calculateSignalLevel(rssi,5)` 输出 0-4，UI 用 `on/connected` 区分已关闭/未连接/已连接。
+- **移动数据**：匹配真机四参 `ITelephony.setDataEnabledForReason(subId, reason=0, enable, package)`；实测手环命令路径 setDataEnabled via binder ok sub=1 target=false/true，mDataConnectionState 2→0→2，直接用 adb 广播调 debug 入口验证通过。
+- **热点**：HyperOS 实际是 `ITetheringConnector`，start 传 `TetheringRequestParcel`、stop 传 type=1，动态 Proxy 实现 `IIntResultListener`；状态读 `dumpsys tethering`。实测开：hotspot -> true、关：hotspot -> false，不再跳设置页。关闭是异步的，改为最多 5s 轮询，避免误报 need-permission。
+- **调试入口**：src/debug 增加 `DebugCmdReceiver`（仅 debug 包含，release 已确认无该组件），用 `am broadcast -n com.example.bandbridge/.DebugCmdReceiver` 验证，不进入正式包。
+- **产物**：APK 0.4.2 / versionCode 6（159,336 B，已安装）；rpk 0.3.2（28,605 B，已推送手机 /sdcard/Download/bandbridge/，0.3.1 已删）。
+- **开源参考**：Shizuku（RikkaApps/Shizuku）提供 system_server binder 通道；Tetherbug（github.com/xav-ie/Tetherbug）用 Shizuku 无 root 开关热点，验证同类路径可行。
+
+
+## 2026-12-02 第三轮补充（0.3.3：前台 30s 轮询）
+
+- 手环页 onShow 进入立即 get_status，之后每 30s 请求一次；onHide 立即 clearInterval，服务端仍无定时器，退出/被杀后零状态包。
+- 选择 30s 而不是 3s/10s：状态字段（电量、音量、WiFi、热点）大多变化慢；BLE 每次传输都会唤醒射频，30s 是“可见时够及时、又比 3s 少 10 倍包量”的折中。官方 Wear OS 也明确不建议高频周期 ping，优先传状态变化。
+- 动作后仍立即补推，所以调音量/亮度/开关不需要等 30s。
+- rpk 0.3.3（28,701 B）已推手机；0.3.2 已删。
+
+## 2026-12-02 第四轮（0.4.4 / 0.3.4：可见 30s 轮询 + 热点方向 + 应用名 + 大字号）
+
+- **状态推送最终形态**：手环 `onShow` 立即 `ping` + `get_status`，停留期间 30s 一次；`onHide`/`onDestroy` 清定时器。手机服务端无 `watchRunnable`/`watchUntil`/`screenReceiver`，后台零状态包。代价是页面一直停留时电量/屏幕最多 30s 才跳变，点“刷新”或重进立即更新。
+- **链路健康检查**：手环 `onShow` 先显示“连接中”；4s 内没有 `status`/`pong`/任意 ack 就置为 `close`（显示“已断开”），不再用 `getApkStatus()` 直接当“已连接”。控制命令 15s 看门狗，慢命令先回 `airplane:working`/`data:working`/`hotspot:working`。
+- **飞行模式**：`cmd connectivity airplane-mode enable` 后无条件 `cmd bluetooth_manager disable` → 等 1.6s → `enable`（最多 3 次）→ 再等 2.5s，不再依赖 `BluetoothAdapter.isEnabled`（飞行模式下可能仍为 true）。实测 16:32:39 开启飞行，16:33:00 手环重新 `get_status`，ACL BR/EDR:Y，链路恢复。
+- **热点根因**：Android 17 的 `TETHERING_WIFI` 常量是 **0**，不是 1；旧代码用 1 调 `startTethering` 实际失败。另 `dumpsys tethering` 的 `Upstream wanted:true` 会被 USB 网络共享污染。现在：
+  - `Builder(0)` + `setSoftApConfiguration(当前配置，经 Shizuku 读 IWifiManager)`；
+  - `stopTethering(type=0)`；
+  - 状态读 `dumpsys wifi | grep -m1 'Wifi Soft AP state is'`，读不到才退回 `ap0 - TetheredState`；
+  - 16:31:21 实测 `hotspot -> true` / `ok:hotspot=on`，16:31:27 `hotspot -> false` / `ok:hotspot=off`，全程直开直关、不跳设置页。
+- **应用列表**：手机端改用 `ApplicationInfo` + `getApplicationLabel`，过滤包名/`com.` 前缀；手环页 `item in apps`，去掉字母头像，改 14px 彩色圆点，名称 14px。16:32:22 实测前 8 个标签：`123云盘|172号卡|4399游戏盒|58同城|阿里巴巴|阿里云盘|爱回收|爱加速`，不再是一串包名/编号。
+- **WiFi 判定**：不再只信 `ConnectivityManager.activeNetwork`（手机同时连 WiFi 和蜂窝、默认网络是蜂窝时会误判“未连接”）；WiFi 开启时执行 `cmd wifi status`，以 `Wifi is connected to "SSID"` 为准，RSSI 只在 WifiInfo 行取。
+- **UI 放大**：状态 tile 改成上下两行（label 12 / value 15 / bar 8px），tile 44px、celltile 58px；按钮 15px；brand 17；应用页 header 32、名称 14、圆点 14、行高 40。媒体/铃声/亮度全部百分比，不再出现 0/150、0/15 两个分母。
+- **版本/产物**：APK `0.4.4 / versionCode 8`（release 已 `adb install -r`）；rpk `0.3.4 / versionCode 7`（29,280 B，已推手机 `/sdcard/Download/bandbridge/`，AstroBox 安装任务 0%→100%）。
+- **注意**：手环实际是否已加载 0.3.4，以打开「腕控」后顶部/字号和 30s 轮询为准；旧 0.3.x 会继续显示 `媒体 0/150`，这不是源码问题。
+
+## 2026-12-02 第五轮（0.4.5 / 0.3.6：常用应用 + 手机端分区 + 飞行数据）
+
+- **手机端不再是一条长信息流**：顶部拆成「控制 / 显示 / 维护」三块，各自只显示相关卡片；控制页是常用应用 + 手环按钮，显示页是布局 + 状态项，维护页是权限/自检。切换时回到页首，不再需要一直往下滑。
+- **常用应用前 10**：手机端新增「常用应用 · 手环前 10」卡片和编辑弹窗，最多选 10 个，按选择顺序保存在 `band_cfg.favorite_apps`；手环请求应用列表时，手机端把常用应用排到最前，其余仍按中文名称排序。保存后立即发 `ACTION_PUSH_APPS`，不用等下一次重进。
+- **手机端按钮/状态项改三列**：只压缩手机端编辑器的高度，手环字号不变；按钮 13 项从 7 行降到 5 行，状态 7 项从 4 行降到 3 行。
+- **飞行模式下的移动数据**：`StatusCollector.isDataEnabled()` 先判断 `AIRPLANE_MODE_ON`，飞行模式开启直接返回 false，不再沿用飞行前的 `TelephonyManager.isDataEnabled` 缓存；手环会显示“数据关”，点数据按钮仍返回 `data:airplane-on`。
+- **应用名称显示修复**：`apps.ux` 名称改为外层 `div` 占剩余宽度 + `text` 100% 宽、显式颜色，并加 `tid="package"`；同时保留 `app.name -> app.package -> 未命名` 回退。0.3.6 实测应用页圆形和点击正常、名称可显示。
+- **产物**：APK `0.4.5 / versionCode 9`（release 已安装）；rpk `0.3.6 / versionCode 9`（29,418 B，已推手机 `/sdcard/Download/bandbridge/`，需 AstroBox 手动侧载）。
+
+## 2026-12-02 第六轮（0.4.6 / 0.3.7：手电筒状态）
+
+- **手电开关能开能关，但按钮不亮**：根因不在 `setTorchMode`，而是状态取值不可靠。`CameraManager` 没有公开 `getTorchMode()`，旧代码只靠 `PhoneState.torchOn` + `TorchCallback`，HyperOS 多摄/回调时序下会把状态覆盖成 false。
+- **手机端改为读相机服务真实状态**：`StatusCollector.readTorchState()` 执行 `dumpsys media.camera | grep 'Torch for camera id' | head -n 1`（该输出是**新到旧**，必须 `head` 不是 `tail`），解析最后一条 `turned on/off`；读不到才退回 `PhoneState.torchOn`。
+- **动作后短保护**：`PhoneState.torchUpdatedAt` 记录最近一次手电动作，1.5s 内状态直接采用动作结果，避免相机服务日志尚未落盘时把刚开的手电读成关；`toggle_torch` 的 `pushStatus` 延后 300ms。
+- **手环端乐观更新**：`onAck` 收到 `ok:torch=on/off` 立即改 `this.torch`，不再只等 status 包；按钮打开色从 0.30 提到 0.45，字号未动。
+- **实测**：状态自检 JSON 已包含 `torch:false`；`dumpsys` 解析返回 `Torch for camera id 0 turned off`，手机日志 `push status torch=false`。手电打开路径已有历史日志 `torch -> true` + `ok:torch=on`，状态包现在会跟随真实值。
+- **产物**：APK `0.4.6 / versionCode 10`（release 已 `adb install -r` 并启动）；rpk `0.3.7 / versionCode 10`（29,434 B，已推手机 `/sdcard/Download/bandbridge/`，需 AstroBox 手动侧载）。
+
+## 2026-12-02 第七轮（0.4.7 / versionCode 11：运行时日志控制台）
+
+- 维护页新增「运行时日志」卡片：固定 200dp 等宽日志窗口 + 状态行 +「开始采集」「结束并复制」两个按钮；状态显示 `○ 未采集 · N 行` / `● 采集中 · N 行`。
+- 新增 `AppLog.kt` 内存环形缓冲（最多 800 行、`@Volatile capturing`、`onLine` 实时回调）；`start()` 清空并开始，`stop()` 返回全文并关闭。现有 4 个 Kotlin 文件里的 85 处 `Log.*` 全部改为 `AppLog.*`，日志仍同时写入 logcat。
+- 维护页点击「开始采集」会清空旧缓冲并实时追加；「结束并复制」停止采集，把全文写入 `ClipboardManager.setPrimaryClip(ClipData.newPlainText("腕控运行日志", text))`，提示“运行日志已复制”。离开 Activity 或 Activity 重建会自动停止上一次采集。
+- 实测：初始 `未采集 · 0 行`；开始后 `采集中 · 31 行`（进程刚启动状态日志较多），自检后 45~98 行；结束后 `未采集 · 46 行`，底部反馈“运行日志已复制 · 98 行”。控制台窗口可滚动、可选择文字，不混入控制/显示页。
+- **边界**：只采集本 App 自身日志，不用 `READ_LOGS`/Shizuku，也不包含系统其他进程；适合调试 Bridge/状态链路，不适合抓第三方应用崩溃。
+- 产物：APK `0.4.7 / versionCode 11`（168,248 B，release 已 `adb install -r` 并启动）；手环端无 UI 改动，仍为 `0.3.7 / versionCode 10`，rpk 已在手机下载目录待侧载。
+
+## 2026-12-02 第八轮（0.4.8 / 0.3.8：截屏 + 录屏 + 手环超级岛状态）
+
+- **截屏**：手环新增「截屏」按钮，手机端 `ScreenTools.screenshot()` 走 Shizuku shell 的 `screencap -p`，保存到 `/sdcard/Pictures/Screenshots/BandBridge_<时间>.png`；回执 `ok:screenshot=...`。
+- **录屏**：手环新增「录屏/停止录屏」按钮，手机端 `ScreenTools.startRecording()` 用 `screenrecord --time-limit 1800 --bit-rate 12M` 后台录制到 `/sdcard/Movies/BandBridge/`；停止用 `kill -2 PID`，让 `screenrecord` 正常写完整 MP4。录制期间 `BridgeService` 每秒推轻量 `record` 包，不每秒全量采集状态。
+- **超级岛**：手环顶栏上方新增黑色胶囊状态条（红点 + “录屏中” + 计时 + 停止），点击胶囊直接停止；录屏按钮同步变红并显示“停止录屏”。这是手环内的仿超级岛，不是 HyperOS 手机系统状态栏的超级岛。
+- **兼容迁移**：手机端旧配置自动补入 `screenshot` / `record` 按钮并推送；手环端 `onConfig` 也兜底补按钮，旧配置升级后不用重新编辑。
+- **手机端维护页**新增「屏幕工具」卡片，方便不带手环时验收截屏/录屏，状态每秒刷新（未录制/录屏中 00:12）。
+- **实测**：手机端截屏生成 `1440×3200` PNG；录屏生成 `1440×3200` MP4，约 11 秒 / 1.3 MB，ffprobe 可读；停止后 `screenrecord` 进程消失；手环端 0.3.8 rpk 已构建并推到手机下载目录，待 AstroBox 侧载。
+- **限制**：`screenrecord` 只录画面，不录声音；需要 Shizuku 或 root shell；到 1800 秒上限或进程退出时，服务端每 10 秒检查并自动把状态改回未录制。
+- **产物**：APK `0.4.8 / versionCode 12`（171,724 B，已 `adb install -r` 并启动）；rpk `0.3.8 / versionCode 11`（30,491 B，已推 `/sdcard/Download/bandbridge/`，需手动侧载）。
+
+
+## 第九轮（0.4.9 / 0.3.9）：WiFi/蜂窝数据合并进状态卡
+
+用户要求：不要单独的 WiFi/移动数据按钮，直接把开关合并进「WiFi 状态」和「移动信号」两张状态卡；「移动信号」改名为「蜂窝数据」。
+
+实现：
+- 手环 `index.ux`：`WiFi` 状态卡 `onclick="cmdWifi"`，`蜂窝数据` 卡 `onclick="cmdData"`，点击整卡直开直关；删除 `grid` 里的独立 `WiFi` / `数据` 按钮。
+- `DEFAULT_BUTTONS` 移除 `wifi`、`data`；手机 `BUTTON_ITEMS` 同步移除；`STATUS_ITEMS` 的 `cellular` 标签改为「蜂窝数据」。
+- 老配置迁移：手机 `loadConfig` 给旧 `status` 补 `wifi/cellular/screen`，从旧 `buttons` 移除 `wifi/data`，写回并推送；手环 `onConfig` 继续补 `screenshot/record`。
+
+构建 / 验证：
+- APK `app-release.apk` 171,944 B，`versionName=0.4.9`、`versionCode=13`，18:43 安装并启动。
+- rpk `com.example.bandbridge.debug.0.3.9.rpk` 30,419 B，18:35 构建，已推 `/sdcard/Download/bandbridge/`，待 AstroBox 侧载。
+- 兼容处理：`buttons` 配置仍保留 `wifi`、`data` 两个键给旧版手环用，新模板不渲染；旧包不会因为升级手机端而丢掉这两个开关。
+- 手机控制页按钮列表已无 WiFi/数据：媒体/铃声/亮度/飞行/手电/热点/锁亮屏/截屏/录屏/应用；显示页状态项为「电量 / 媒体音量 / 铃声音量 / 亮度 / WiFi 状态 / 屏幕状态 / 蜂窝数据」。
+- 手环状态卡点击与录屏胶囊仍待在真机手环上验收（rpk 未侧载）。
+
+
+## 第十轮（0.5.0 / 14）：录屏改用小米系统录屏器
+
+用户提出“录屏不是可以通过调用系统的那个方案吗，尝试一下”。
+
+实测结论：可以直接通过 Shizuku shell 拉起 `com.miui.screenrecorder` 的 `RecorderService`，不需要 App 自己申请 MediaProjection，也不会每次弹授权框；系统录屏器会建立 MediaProjection、生成带 AAC 音轨的 MP4，并显示它自己的顶部悬浮胶囊（`StableScreenRecorderCore`，382×175）。
+
+命令：
+- 开始：`am start-foreground-service -n com.miui.screenrecorder/.service.RecorderService -a miui.intent.screenrecorder.RECORDER_SERVICE --ez is_start_immediately true`
+- 停止：`am stopservice -n com.miui.screenrecorder/.service.RecorderService`
+- 状态：`dumpsys media_projection | grep -q 'packageName: com.miui.screenrecorder'`
+- 输出：`/sdcard/DCIM/ScreenRecorder/Screenrecorder-<时间>.mp4`
+
+代码改动：
+- `ScreenTools.kt` 删除 `screenrecord` 进程/PID 方案，改为启动/停止系统录屏服务；`isAlive()` 改查 MediaProjection；`recordPath` 取系统录屏目录最新文件。
+- 保留 `ACTION_RECORD_TOGGLE` / `record_*` 协议，手环 UI 不用改。
+
+实测：
+- 系统录屏服务启动成功，`dumpsys media_projection` 显示 `packageName: com.miui.screenrecorder`，录制 6.4 秒生成 `sysrec_test.mp4`，4,820,178 B；`ffprobe` 显示 HEVC 1440×3200 + AAC 44.1kHz 单声道，确认有音轨。
+- `am stopservice` 后 MediaProjection 归零，MP4 可正常读取；系统录屏器自身有顶部悬浮胶囊窗口，不需要手环端再额外做手机端胶囊。
+- 手机端 0.5.0 / versionCode 14，171,908 B，19:03 安装；手环端 0.3.9 rpk 不变。
+
+注意：
+- 系统录屏的声音来源跟随系统录屏器设置（麦克风/内录/无），不是 App 强制指定；测试音轨为静音是环境无声，不代表没有音频轨。
+- 手环端仍保留页面内胶囊计时和停止入口；系统录屏器的手机顶部胶囊由系统自己显示。
+
+
+## 第十一轮（0.5.1 / 0.3.10）：去掉维护页屏幕工具，手环操作后 5 秒拉配置
+
+用户要求：
+- 手机端「维护」页不再放「截屏」「开始录屏」入口，屏幕操作统一走手环。
+- 手环操作后 5 秒主动向手机拉一次 `get_config`，不要等页面 30 秒轮询。
+
+实现：
+- `MainActivity.kt` 删除 `buildScreenToolsCard`、`updateScreenToolCard`、`screenToolTick` 以及维护页调用；维护页只保留「连接与权限」「运行时日志」。
+- `index.ux` 新增 `configTimer`、`scheduleConfigPull()`、`clearConfigTimer()`；`send()` 末尾统一安排 5 秒后 `get_config` 一次，连续操作会重新计时；`onHide/onDestroy` 清理定时器。
+- 手环端 0.3.10 / versionCode 13；手机端 0.5.1 / versionCode 15。
+
+验证：
+- 手机端 0.5.1 已安装（19:14:48）；维护页 UI dump 只剩「连接与权限 / 运行时日志」，没有「屏幕工具」。
+- 0.3.10 rpk 已推 `/sdcard/Download/bandbridge/`；编译产物中确认 `configTimer` 与 `5000ms` 逻辑存在，待侧载后真机验证。
+
+
+## 第十二轮（0.6.0 / 0.4.0）：信号显示 dBm + 手环四向滑动
+
+用户要求：
+- 蜂窝数据卡在 `3/4` 后补上实际 dBm，别再只看厂商满格图标。
+- 手环远程操控手机上下左右滑动，做成一个开关；打开后整体变成十字箭头。
+
+实现：
+- `index.ux` 的 `sim1/sim2` 在 `level/4` 后追加 `dbm`，格式为 `卡1 广电 · 3/4 · -105dBm`；`-999` 时不显示。
+- 新增 `GestureTools.kt`：
+  - `input swipe` 注入当前前台应用；
+  - 屏幕尺寸从 `wm size` 取当前 size（30 秒缓存），不写死 1440×3200；
+  - 纵向 78%→28%，横向 82%→18%，320ms；
+  - 息屏返回 `error:screen-off`，锁屏返回 `error:locked`；服务端 260ms 内只认一次。
+- `BridgeService.kt` 新增 `swipe` 命令，读取 `dir=up/down/left/right`。
+- 手环 UI 新增 `gesture` 按钮“手势”；点击后隐藏状态卡和普通按钮，只显示 3×3 十字箭头面板（↑ / ← 退出 → / ↓），再点“关闭/退出”返回。
+- 手环 `swipeGesture` 350ms 防连点；发送 `swipe` 后仍走 5 秒 `get_config`。
+- 手机配置新增 `gesture` 按钮；旧配置用 `gesture_migrated` 标记只迁移一次，用户主动关掉后不会重开。
+
+版本：
+- 手机 0.6.0 / versionCode 16，release APK 175,808 B，22:00:02 构建。
+- 手环 0.4.0 / versionCode 14，rpk 32,020 B，21:59:50 构建。
+- 手机未连接，两个包均未安装/推送到手机；明天实测。
+
+注意：
+- 这是手动四向滑动，不做无人值守的循环连刷；自动连刷容易被抖音风控，不建议默认做。
+- 系统注入需要屏幕亮着且已解锁；否则会明确回 `screen-off` / `locked`。
+
+## 第十三轮（0.6.1 / 0.4.2）：循环滑动方案 + 手环全屏滑动判断
+
+用户要求：
+- 十字面板右上角加“设置”，可自行配置循环方案，例如一直下滑，触发间隔随机。
+- 手环端 0.4.1 实测十字面板挤压严重，方向键/退出/hint 全挤在一行。
+- 手环点击目标太小，改为直接在手环屏幕上滑动判断；UI 尽量简约。
+- AstroBox 侧载必须用户手动操作，代码侧只负责构建和把 rpk 放到手机下载目录。
+
+根因：
+- `.gpad` 没有 `flex-direction: column`，Vela 的 div 默认 row，导致 header、三行方向键和 hint 横向挤在一行。
+
+实现：
+- `.gpad` 改为 column，新增 `.gcol` 包裹十字/设置内容。
+- 移除方向键 click 逻辑；主面板改为一个 116px 高的滑动触控区，`ontouchstart/ontouchend` 判断位移：
+  - 上滑→`up`，下滑→`down`，左滑→`left`，右滑→`right`；位移小于 24 视为误触。
+  - 触控区只显示静态箭头和“上下滑翻页 · 左右滑切换”，不承担点击。
+- 保留右上角“设置/关闭”和“返回/关闭”，设置面板内保留方向四选一、最短/最长随机间隔、次数（无限/5/10/20/30/50/100）、开始/停止。
+- `send()` 透传 `minSec/maxSec/count`；`loop_start` 参数完整送达手机。
+- `BridgeService.kt`：
+  - `startAutoLoop` 在 `low..high` 秒随机间隔执行 `GestureTools.swipe`；
+  - `count=0` 无限，有限次数完成置 `loopDone`；
+  - 息屏/锁屏/触发过快时记录 `loopError` 并停止；
+  - 旧线程 `finally` 只在 `loopThread === currentThread()` 时改状态，避免重启时旧线程把新循环停掉。
+- 打开手势面板时请求 `loop_status` 取回手机侧真实循环状态；`ok:loop=status` 不再覆盖底部提示。
+
+版本：
+- 手机 0.6.1 / versionCode 17，APK 177,012 B；已覆盖安装到 `25042PN24C`。
+- 手环 0.4.2 / versionCode 16，rpk 35,387 B；已放手机 `/sdcard/Download/band_remote_0.4.2.rpk`，待用户手动 AstroBox 侧载。
+- 手环 0.4.1 由用户手动侧载后确认了挤压问题；0.4.2 修复布局并改为滑动判断，待复测。
+
+注意：
+- 循环在手机侧线程执行，手环退出页面不会停止；手机息屏/锁屏会中止。
+- 循环次数和间隔可改，但修改后需要重新点“开始循环”才生效。
+
+## 第十四轮（0.6.2 / 0.4.3）：修右滑退出、返回栈、全页滑动与循环状态
+
+用户实测 0.4.2 后提出 7 个问题：
+- 从手势页返回直接退到应用外；右滑被手环系统“返回上一页”吃掉，直接退出。
+- 循环任务不生效，滑动观感像“先点击再滑动”。
+- 手势页子元素太多，真正能触发滑动的区域太小。
+- 息屏再亮屏回到腕控主页；循环任务存在，但重新进设置页显示“开始运行”，状态不对；任务日志也不准。
+
+根因与修复：
+- `index.ux` 新增 `onBackPress()`：手势页右滑/实体返回时发送手机 `right` 并 `return true`，阻止系统退页；设置页右滑先退回手势页；只有点右上角“关闭”才回腕控主页。
+- 触控从 116px 的 `.gswipe` 移到根 `scrollview`，整页 `ontouchstart/ontouchend` 都参与判断；手势页隐藏 topbar、录屏胶囊和 footer，真正全屏可滑。
+- 手势页子元素精简为一句主提示 + 两行小字，不再放十字箭头；`.gswipe` 放大到 150px。
+- `onShow`/`onHide` 不再重置 `gestureMode/gestureSettings`，息屏/亮屏后保持原页面；`onShow` 立即 + 1.2 秒后各请求一次 `loop_status`，`checkLink` 成功后再补一次，避免蓝牙刚唤醒丢包。
+- 手环本地每秒递减 `loopNextSec`，循环“下次 Ns”不再静止；`ok:loop=start/stop` 同步启停计时器。
+- 手机 `startAutoLoop` 在每次 `input swipe` 返回后增加 `loopThread === currentThread` 检查，旧线程不会把结果记到新任务；避免重启循环时次数/完成状态错乱。
+- `GestureTools` 滑动坐标从 78%↔28% / 82%↔18% 收窄到 68%↔32% / 70%↔30%，时长 320→420ms，避开系统边缘返回/主页手势，减少“先点后滑”的观感。
+
+版本：
+- 手机 0.6.2 / versionCode 18，APK 177,028 B；已覆盖安装并启动。
+- 手环 0.4.3 / versionCode 17，rpk 35,646 B；已放 `/sdcard/Download/band_remote_0.4.3.rpk`，待用户手动 AstroBox 侧载。
+- AstroBox 仍然只由用户手动操作，代码侧不自动打开/连接。
+
+## 第十五轮（0.6.3）：修复循环状态 0 次 0s
+
+用户实测：循环正常运行，手环设置页一直显示“运行中 · 0 次 · 0s”。
+
+根因：
+- 手机 `loopStateJson()` 没有写 `tag` 字段；手环 `Interconn` 按 `msg.tag` 分发监听，`loop` 消息全被丢掉，`onLoop` 从未执行，页面只能显示默认的 0/0。
+- 日志里 `sent loop to 2239133715` 多次出现，但手环无对应 `loop` 事件处理。
+
+修复：
+- `loopStateJson()` 增加 `.put("tag", "loop")`，与 `status/record/config` 的协议一致。
+- `sendLoopState()` 增加 `running/sent/next` 日志，后续可直接核对手机侧真实状态。
+
+版本：
+- 手机 0.6.3 / versionCode 19，APK 177,092 B；已覆盖安装到 `25042PN24C` 并启动，`BridgeService` 前台运行。
+- 手环 0.4.3 / versionCode 17，rpk 不变；本次是手机侧协议修复，不需要重刷手环。
+
+## 第十六轮（0.6.4 / 0.4.4）：循环时间改为运行时长
+
+用户要求把“运行中 · N 次 · Xs”里的 X 从“下次倒计时”改成“任务已运行总时长”。
+
+实现：
+- 手机 `BridgeService` 新增 `loopStartedAtMs` 和 `loopElapsedSec`；循环启动时记录 `SystemClock.elapsedRealtime()`，每次推送/查询 `loop` 状态时计算 `elapsedSec`。
+- `loopStateJson()` 增加 `elapsedSec`；循环结束/出错/手动停止时冻结最终时长。
+- 手环 `index.ux` 增加 `loopElapsedSec`，`onLoop` 接收 `elapsedSec`；本地 ticker 每秒递增，不再递减 `nextSec`。
+- 设置页状态行和手势页循环胶囊都显示“运行中 · N 次 · Xs”；有限次数完成显示“已完成 N 次 · Xs”。
+
+版本：
+- 手机 0.6.4 / versionCode 20，APK 177,224 B；已覆盖安装并启动。
+- 手环 0.4.4 / versionCode 18，rpk 35,672 B；已放 `/sdcard/Download/band_remote_0.4.4.rpk`，待用户手动 AstroBox 侧载。
+
+## 第十七轮（0.4.7）：手势坐标化与链路应答判定
+
+- 手环 `PAD_W=168`、`PAD_H=320`，按实际触点把滑动起点归一化为 `sx/sy`，行程比例 `len` 一起发给手机；手机 `GestureTools.swipeAt()` 再按自身屏幕尺寸换算坐标，避免手环触点位置和手机滑动位置对不上。
+- 手环链路状态改为看 `lastAckAt`：只有 `ping/get_status` 的真实应答才算在线，socket 的 open/close 仅作诊断，不再直接改“在线/断开”。
+- 新增 `rebindDispatcher()`，页面重新可见时重绑消息分发，避免息屏/亮屏后消息回调丢失。
+- 手环 0.4.7 / versionCode 21，rpk 36,636 B；已放 `/sdcard/Download/band_remote_0.4.7.rpk`。
+
+## 第十八轮（0.6.5 / 0.4.8）：断开时屏幕状态显示“未知”
+
+问题：手机/链路已断开后，手环“屏幕”仍默认显示“亮屏”。
+
+根因：
+- `index.ux` private 里 `screenOn: true`，初始就是亮屏。
+- `onStatus()` 原来执行 `this.screenOn = msg.screenOn !== false`，状态包没带 `screenOn` 也会变成 true，无法表达“未知”。
+- `markLost()`、`checkLink()` 无桥接分支、`onShow()` 都没有清掉屏幕状态可信标志。
+
+修复：
+- 增加 `screenKnown: false`，`screenOn` 默认改为 `false`。
+- `onShow()`、`markLost()`、`checkLink()` 的 `!conn.available` 分支都置 `screenKnown = false`。
+- `onStatus()` 只有在 `typeof msg.screenOn === 'boolean'` 时才写入 `screenOn` 并置 `screenKnown = true`。
+- `screenText()` 在未知时返回“未知”；`cmdScreen()` 未知时提示“切换屏幕…”，不再按默认值误判为“锁屏…”。
+- 手机源码同步重建：`GestureTools.swipeAt` 已进入 0.6.5，与手环 0.4.7 的 `sx/sy/len` 协议对齐。
+
+版本：
+- 手机 0.6.5 / versionCode 21，APK 179,184 B；已覆盖安装到 `25042PN24C` 并启动。
+- 手环 0.4.8 / versionCode 22，rpk 36,705 B；已放 `/sdcard/Download/band_remote_0.4.8.rpk`，待用户手动 AstroBox 侧载。
+
+## 第十九轮（0.4.9）：修手势坐标参数被丢弃
+
+问题：0.4.7 已按手环触点计算 `sx/sy/len/dur`，但手势页滑动仍和原来一样，像固定坐标。
+
+根因：
+- `onPadEnd()` 已算出 `geo`，`swipeGesture()` 也写进 `extra`，但 `send()` 只白名单复制 `dir/minSec/maxSec/count`，`sx/sy/len/dur` 全部被丢掉。
+- 手机只收到 `{action:"swipe",dir}`，`hasGeo` 为 false，始终回退老 `GestureTools.swipe()` 固定比例。
+
+修复：
+- `send()` 增加 `sx/sy/len/dur` 透传。
+- `len` 按滑动主轴归一化：横向除以 `PAD_W`，纵向除以 `PAD_H`，避免竖向行程被放大 1.9 倍。
+
+版本：
+- 手环 0.4.9 / versionCode 23，rpk 36,758 B；已放 `/sdcard/Download/band_remote_0.4.9.rpk`，待用户手动 AstroBox 侧载。
+- 手机保持 0.6.5 / 21，无需重装。
+
+## 第二十轮（0.6.6）：手势手感收敛
+
+实测日志：手环 `sx=0.786, sy=0.738, len=0.75, dur=191` 被手机原样映射成 `1131,2360 -> 51,2360`，一次手环横滑扫掉 1080px，终点贴到屏幕 3.5% 位置，容易过冲或触发边缘返回。
+
+调整：
+- 起点向屏幕中心收拢（`0.5 + (raw-0.5)*0.6`），保留位置感但不贴边。
+- 行程压缩到屏宽的 20%–48%，短滑不至于扫掉大半屏，长滑仍能滚一屏。
+- 时长限制 180–320ms，长按不会被拖成慢动作。
+- `GestureTools.swipeAt` 终点也 clamp 到 8%–92%，避开系统边缘手势区。
+- 日志增加 `swipe map raw -> mapped`，方便继续按手感调系数。
+
+版本：
+- 手机 0.6.6 / versionCode 22，APK 约 179 KB；已覆盖安装并启动。
+- 手环保持 0.4.9 / 23，无需重新侧载。
+
+## 第二十一轮（0.6.7 / 0.4.10）：手势改为 1:1 复刻
+
+用户反馈：要的不是“滑得冲不冲”，而是位置、距离、速度能不能复刻——在手环屏幕底部中间往上滑，手机上应该就是屏幕底部中间往上滑。
+
+上一轮的方向是错的：把起点向中心收拢 0.6 倍、行程压到 20%–48%，等于把“底部中间”改成了“屏幕中下部”，复刻关系直接断掉。
+
+调整：
+- 手机 `BridgeService` 删掉 `mappedSx/mappedSy/mappedLen/mappedDur`，`sx/sy/len/dur` 原样交给 `GestureTools.swipeAt`。
+- `GestureTools` 边界从 8%–92% 放宽到 4%–96%，行程 5%–94%，时长 60–2000ms，连滑限流 260ms→120ms。
+- 手环 `onPadMove` 记录首次移动时刻，`dur` 改为“首次移动→松手”，按住不动的等待时间不再算进速度。
+- 手环 `len` 下限 0.12→0.06，短滑也能如实反映。
+
+版本：
+- 手机 0.6.7 / versionCode 23，已覆盖安装并启动。
+- 手环 0.4.10 / versionCode 24，rpk 36,799 B；已放 `/sdcard/Download/band_remote_0.4.10.rpk`，待用户手动 AstroBox 侧载。
+
+已知物理限制：
+- Android 手势导航的底部上滑/边缘内滑由系统先拦截，起点必须留 4% 内缩，否则手环最底边起滑会变成 Home/返回。
+- 手环屏幕 168×320（比例 0.525），手机 1440×3200（0.45），宽高比不同，斜向手势的视觉角度会有细微差异。
+
+## 第二十二轮（0.6.9 / 0.6.10）：全程日志落盘
+
+内测需要“每次都能回看日志”，原来 `AppLog` 只在维护页 `start()` 时进内存 800 行，进程一死就没了。
+
+实现：
+- `AppLog.init(context)` 在 `MainActivity.onCreate` 和 `BridgeService.onCreate` 调用，之后**所有** `AppLog` 输出无条件追加到
+  `/sdcard/Android/data/com.example.bandbridge/files/logs/bandbridge-yyyy-MM-dd.log`，与控制台开关解耦。
+- 每次进程启动写一行 `===== session start vX.Y.Z(code) =====`，方便区分版本和会话。
+- 单文件超 8MB 改名存档，最多保留 12 个文件（约一周）；每天一个文件。
+- 注册 `UncaughtExceptionHandler`，崩溃堆栈**同步**写 `crash-yyyy-MM-dd.log`，不走异步队列，保证进程死前落盘。
+- 手环 `diag` 心跳占屏太狠：`onMessageReceived`、`action=` 两处对 diag 跳过，只保留 `BAND-DIAG` 一行，日志量降到 1/3。
+- 新增 `tools/pull-logs.ps1`：一条命令拉日志到项目 `logs/` 目录，可 `-Lines N` 直接看尾部。
+
+版本：
+- 手机 0.6.10 / versionCode 26，已覆盖安装并启动。
+- 手环保持 0.4.10 / 24，无改动。
+
+注意：
+- 日志在 Android/data 下，部分文件管理器看不到，用 `adb pull` 或脚本读取。
+- 清除 App 数据会把日志一起删掉。
+
+## 第二十三轮（0.6.11 / 0.4.11）：底部手势真正落到底
+
+日志抓到的关键数据：用户在手环“屏幕底下中间”上滑，上报的 `sy` 稳定在 **0.7375–0.75**（clientY≈236–240），从来到不了 1.0。
+
+说明手环触摸坐标的可达高度不是 320，底部约 25% 摸不到（圆角 + 系统区）。原来按 `PAD_H=320` 归一化，手环“底部”只换算成手机 75% 高度（y≈2400，距底 800px），自然触发不了 Home。
+
+修复：
+- 手环新增 `PAD_TOUCH_H = 240`，`sy` 和纵向 `len` 改用这个实测可达高度归一化；手环最底边 → `sy=1.0`。
+- `GestureTools` 边界从 4%–96% 放宽到 0.5%–99.5%，行程 3%–98%，让 `sy=1.0` 能落到 y=3184。
+
+实测确认（adb 直接注入）：`input swipe 720 3184 720 1200 120` 从 `com.example.bandbridge` 切到 `com.miui.home`，即底部上滑确实会回桌面。
+
+版本：
+- 手机 0.6.11 / versionCode 27，已覆盖安装并启动。
+- 手环 0.4.11 / versionCode 25，rpk 36,816 B；已放 `/sdcard/Download/band_remote_0.4.11.rpk`，待用户手动 AstroBox 侧载。
+
+副作用（复刻的必然结果）：
+- 手环底部上滑 = 手机 Home 手势，会直接回桌面。
+- 手环顶部下滑 = 手机状态栏下拉。
+
+## 第二十四轮（0.6.12）：AstroBox 与小米运动健康共存
+
+用户希望内测期间一直挂着 AstroBox，不要每次都切回小米运动健康。
+
+实测（adb 查进程与日志）：
+- `moe.astralsight.astrobox` 16:39 启动、`com.mi.health` 16:41 启动，两者 20 多分钟同时存活。
+- 期间 16:46 手环手势正常上报，17:02 仍有 `ack:pong` / `ack:status-sent`，说明 AstroBox 已连接手环时，腕控的 AppLink 照常工作。
+- 结论：不需要切回小米运动健康；蓝牙 ACL 由多 App 共享，AstroBox 的安装通道和 AppLink 不互斥。
+
+加固：
+- `applyKeepAliveWhitelist()` 现在同时把 `com.mi.health` 加入 doze 白名单并设 `active` bucket。AppLink 由米健康承载，它被冻结就等于链路静默断掉。
+- 已在真机执行并确认 `doze=ok:Added: com.mi.health bucket=ok:`。
+
+版本：
+- 手机 0.6.12 / versionCode 28，已覆盖安装并启动。
+- 手环保持 0.4.11 / 25。
+
+真正会导致掉线、需要重新连接的情况：
+- 手环快应用被系统挂起或重新加载；手环重启；蓝牙重连。
+- 这些由腕控的 `checkLink()` 自动重拉 `ping/get_status`，不需要打开小米运动健康。
+
+## 第二十五轮（0.6.13）：节点丢失自愈
+
+上一轮的结论是错的。补测发现：AstroBox 真正连上手环后（GATT client 17:03:49 注册），腕控立刻拿不到节点：
+
+```text
+17:07:58.960 D/BandBridge: no connected node, skip config
+```
+
+即便把 AstroBox 进程 force-stop，一分钟后仍然 `no connected node` —— 因为 AstroBox 把会话顶掉后，小米运动健康不会自己重连，Wearable SDK 的 `connectedNodes` 一直是空。这才是“必须切回小米运动健康”的真正原因。
+
+实测可行解：`cmd bluetooth_manager disable` → 1.2 秒 → `enable`，17:12:10 立刻恢复 `connected node: id=2239133715`。
+
+实现：
+- 节点轮询从 30 秒缩到 **5 秒**。
+- 节点消失后先记 `node lost`；距上次见到节点超过 **45 秒**才动手自愈。
+- 自愈 = 关蓝牙 1.2 秒再打开，让运动健康和手环重新握手。
+- 节流：**10 分钟最多一次**；息屏、循环任务运行中都不折腾。
+- 节点回来后立刻 `ensureListener` + 重发配置，手环不用等自己的 30 秒轮询。
+
+实测自愈过程：
+
+```text
+17:14:27.245 W/BandBridge: node lost
+17:15:07.293 W/BandBridge: node missing 45055ms, recycle bluetooth to rebind
+17:15:08.644 I/BandBridge: bluetooth recycled, waiting node
+17:15:41.605 BAND-DIAG msg=check:ping|alive=false
+17:15:42.076 BAND-DIAG msg=ack:pong
+17:15:42.172 I/BandBridge: sent config to 2239133715
+```
+
+从断开到恢复约 75 秒，全程无需打开小米运动健康。
+
+代价：
+- 自愈那 1–2 秒会断开其它蓝牙设备（耳机/车机），连上后系统会自动重连。
+- 恢复前的那 40–80 秒腕控不可用。
+
+## 第二十六轮（0.6.14 / 手环 0.4.12）：操作方式与分辨率可配
+
+**左→右滑不生效的真因**：日志里所有 `right` 都是同一个固定坐标 `(432,1600)->(1008,1600)`，而 `left/up/down` 是随手指变化的动态坐标。说明右滑根本没走触摸板 —— 手环的「从左边边缘往右滑」被系统当成返回手势，快应用只收到 `onBackPress()`，而那里原本发的是**不带坐标**的 `{dir:"right"}`，手机走老路径从 30% 滑到 70%，起点压根不在左边缘，触发不了小米的侧边返回。
+
+其余三个方向没有系统手势冲突，触摸板能收到真实起点，所以正常。
+
+修复：`onBackPress()` 改为发 `FIXED_GEO.right`（起点 3.5%，贴左边界）。
+
+**新增：操作方式可配**
+- 手机「手势与分辨率」卡片里切换：`整页滑动` / `方向键`，随配置下发 `opMode`。
+- `方向键`=十字四键，每键发固定比例坐标，与两端分辨率无关：
+  - 上滑 50%,86% → 行程 52%；下滑 50%,14% → 行程 52%
+  - 左滑 96.5%,50% → 行程 62%；右滑 3.5%,50% → 行程 62%（贴边才能触发返回）
+  - 时长固定 200ms
+- 方向键模式连点限流 120ms（整页滑动仍是 350ms）。
+
+**新增：分辨率可配**
+- 手机：默认 `wm size` 实时读（换手机零配置），可手动覆盖 `screen_w/screen_h`。
+- 手环：`padW` / `padTouchH` 由手机下发，默认 168×240；手环「循环方案」页新增「校准屏幕」，从左上角划到右下角，终点坐标即实测可触摸区，自动上报并回写手机配置。
+- 校验收到的值走 `calib` 消息，手机存 `pad_w/pad_touch_h` 后立即回推配置。
+
+**新增：可操控区间（0.6.15）**
+
+“分辨率”这个词容易误导，这里其实是三个不同的东西：
+
+| 概念 | 手机 | 手环 |
+|---|---|---|
+| 屏幕分辨率 | `wm size` = 1440×3200 | 物理 480 级，快应用拿不到 |
+| 坐标空间 | 同上（输入注入也用这套） | clientX/clientY，最大约 168×240 |
+| 可操控区间 | 映射目标矩形，默认全屏 | 手指真正摸得到的部分（底部 25% 摸不到） |
+
+手环的 sx/sy 是比例，落到手机上要乘一个矩形：`x = left + sx × 宽`。矩形就是可操控区间。
+
+默认矩形 = 整块屏幕，左右/上下各可内缩：
+
+```text
+inset_x = 150 → 可操控区 x ∈ [150, 1290]
+手环最左边缘滑 (sx=0) → 手机 x=150，已在返回手势区（约 60–90px）之外
+```
+
+注意：左右内缩只影响左右滑动；想屏蔽左右返回就缩 `inset_x`，缩 `inset_y` 反而会让上滑起点够不到底部 Home 区。
+
+**分辨率/区间怎么获取**
+- 手机：`wm size` 实时读，Shizuku 可直接执行，换手机零配置。
+- 手环：官方 API 拿不到（manifest 未声明 system.device，且 clientX 是逻辑坐标）。只能实测 —— 从左上角划到右下角，终点即右下边界，也就是「校准屏幕」。
+
+版本：手机 0.6.17/33，手环 0.4.12/26（37,892 B）。
+
+**0.6.20 / 手环 0.4.13：版本与模式可观测**
+- 手环新增 `APP_VER` 常量，`onShow` 与收到配置后各打一条诊断：`ver=0.4.13|mode=click|pad=168x240`。
+- 手机 `config queued` 日志补上 `op=` / `pad=`，能直接对照两端。
+- 目的：以后判断「手环装的是哪一版、当前应用哪个模式」不用再靠猜。
+
+**0.5.1 / 0.6.22 屏幕状态留空 + 布局卡压行**
+- 基线：本次基于另一轮会话产出的手环 0.5.0/29（音乐卡片、去掉屏幕 tile、标题右侧 `· 亮屏`）继续改，未回退其内容；手机侧同基线为 versionCode 38 / 0.6.21。
+- 手环：屏幕状态拿不到时（未连接 / 刚回前台未刷新）不再写「未知」，`screenText` 返回空串，且标题旁那段连圆点一起隐藏（`if="{{ showScreenStatus && screenKnown }}"`），不再出现孤零零的 `· `。
+- 手机：「排列布局」卡从「标题 + 内容两行」压成一行——左侧卡名「排列布局」，右侧一次排「单列布局 / 开关 / 双列布局」，与「音乐卡片」同结构；卡片上下内边距 16→10dp，字号统一 12sp。
+
+**0.4.14 / 0.6.21 手环端屏幕状态改位（纠偏）**
+- 先前把「屏幕状态挪到标题右侧」误做成手机端，实际需求在手环端。手机端已整体回滚：标题只留「腕控」+ 副标题，无 `· 亮屏` badge、无 2 秒轮询；「手环状态显示」恢复 7 格（含屏幕状态）；`saveAndPush` 不再强制附加 `screen`。
+- 手环首页：删掉「屏幕」tile（7 格→6 格，两列三行），改为标题右侧小字 `· 亮屏 / · 息屏`，10px（标题 17px、副标题 8px），色 `#7f97a6`，`margin-left:3px` 与标题底对齐（`.brandrow` flex-end）。
+- 语义保留：「手环状态显示 → 屏幕状态」开关改控标题旁小字是否出现（`if="{{ showScreenStatus }}"`），不再是无效果的开关。
+- 屏状态数据源未变，仍由手机 `screen` 状态经 `config` 下发，值与手环自身屏幕无关。
+
+**0.6.19 修正**
+- 上一版说「可操控区只对整页滑动生效」是错的：方向键发的也是比例坐标，同样经过 `swipeAt` 的可操控区映射，内缩对两种模式都生效。
+- 取消隐藏逻辑，三行常显，说明文案改为「两种模式都生效」。
+
+**0.6.18 头部整合**
+- 「手环状态显示」卡片去掉「屏幕状态」一格，卡片由 3 行压到 2 行。
+- 屏幕状态改为标题右侧常驻：`腕控 · 亮屏`，13sp、灰色、圆点分隔，2 秒刷新一次。
+- 保存时仍强制下发 `screen`，手环上的屏幕状态显示不受影响。
+
+**0.6.16–0.6.17 调整**
+- 卡片标题改为「手势滑动设置」。
+- （已作废，见 0.6.19）曾尝试切到「方向键」时隐藏手环可触摸区 / 手机可操控区 / 内缩三行；该假设错误，三行现已常显。
+- 内缩上限统一：UI 与 `GestureTools` 都按「面板宽/高的一半减一」截断，之前 UI 允许 800 而实际只生效 480，会出现「填 500 显示 480」。上限从 1/3 放宽到 1/2。
+
+---
+
+## 手环音乐卡片（手机 0.6.20 / 手环 0.5.0）
+
+手环首页新增一张音乐卡片，位置在标题栏下面、磁贴上面，显示：
+
+```
+音乐 · 汽水音乐            播放中
+歌名（超 16 字截断）
+歌手（超 18 字截断）
+[ 上一 ] [  暂停  ] [ 下一 ]
+```
+
+卡片只在手机端「显示 → 音乐卡片」开关打开时出现（手机推 `on:true` 才渲染），不占独立开关位。
+
+### 数据协议（tag = `music`，手机 → 手环，单向下发）
+
+```json
+{ "tag":"music", "on":true, "granted":true, "follow":false, "target":"汽水音乐",
+  "active":true, "playing":true, "app":"汽水音乐",
+  "title":"...", "artist":"...", "canPrev":true, "canNext":true }
+```
+
+- `active` = 有可用会话且（跟随模式 或 会话包名 == 绑定的包名）。`active=false` 时手环显示「未在跑 → 点播放叫它起来」。
+- `granted=false`（通知使用权没开）时手环只提示去手机端授权，不发控制命令。
+- 推送时机：媒体会话变化（800ms 节流、内容不变 30s 内不重发）、手环 `get_music`、`get_status`、节点重连、手机端改绑定或改开关（`ACTION_PUSH_MUSIC`）。
+
+### 控制（手环 → 手机，`cmd` tag）
+
+| action | 手机行为 | 应答 |
+| --- | --- | --- |
+| `get_music` | 立刻回一版 `music` | `ok:music-state` |
+| `music_toggle` | 有会话→播放/暂停；无会话且绑定了 App→直接拉起 | `ok:music=play/pause` |
+| `music_next` / `music_prev` | 走 `TransportControls` | `ok:music=next/prev` |
+| `music_wake` | 拉起绑定 App 并起播（先回 `music:waking`，完成后回最终态） | `ok:music=woke` / `error:music-wake-failed` |
+
+### 和原有卡片的关系
+
+- 新增独立 tag，`status` / `config` / `apps` / `loop` / `record` 协议一字未改，手环旧逻辑照原样工作。
+- `MediaWatcher` 的观察者拆成两个口：界面 `sink`（MainActivity 刷新 UI）与服务 `stateListener`（BridgeService 推手环）。服务启动不再把手机界面的刷新顶掉。
+- 拉起逻辑抽到 `MusicLauncher`（广播唤醒 → `am start` + 350ms HOME 兜底 → 等会话），手机界面与手环调用同一份，不会出现两套行为不一致。
+
+### 拉起仍会闪一下前台
+
+`music_wake` 走的是同一套：先给目标的 MediaButtonReceiver 发播放广播（静默），汽水音乐挡掉了；兜底只能 `am start` 后立刻 HOME，约 350ms 的前台切换无法消除，这是 Android 对第三方 Activity 的限制。
+
+---
+
+## 手环通讯：主动通话与快捷短信（手机 0.6.23 / 手环 0.5.2）
+
+手机端「控制」区新增「通讯」卡片（开关在卡名右侧，与音乐卡片同款排布）。打开后手环首页 grid 末尾出现「通讯」入口，点进去是四步：
+
+```
+① 选 SIM 卡（仅双卡且取卡方式=每次问时才出现）
+② 选联系人（手机端配好的列表，最多 12 位）
+③ 选动作：通话 / 短信
+④ 短信：选一条快捷短语（最多 8 条），点一下直接发
+```
+
+### 手机端配置项
+
+- **联系人**：优先「从通讯录导入」（多选，搜索支持姓名/号码/拼音/首字母，复用应用选择器那套 `Transliterator`），其次「手动添加」（昵称 + 号码）。存 `band_cfg` 的 `call_phones`（`[{"name","number"}]`）。
+- **快捷短语**：预置「在忙，稍后回你 / 好的，收到 / 快到了 / 不方便接电话」，可增删改，存 `call_phrases`（纯字符串数组）。点短语即发，不做二次确认。
+- **双卡取卡**：`call_sim_mode` = `ask`（默认，每次手环选）或 `fixed` + `call_sim_sub`（固定某张卡的 subId）。
+
+### 协议（tag = `callcfg`，手机 → 手环，整包下发）
+
+```json
+{ "tag":"callcfg", "on":true, "simMode":"ask", "simSub":-1,
+  "sims":[{"subId":1,"slot":0,"name":"卡1","carrier":"中国移动","def":true}],
+  "contacts":[{"name":"老妈","number":"13800138000"}],
+  "phrases":["在忙，稍后回你","好的，收到"],
+  "granted":{"call":true,"sms":true,"contacts":true} }
+```
+
+- `on=false` 时手环不显示入口，已打开的通讯页只提示"手机端未开启"。
+- `sims` 为空通常是缺 `READ_PHONE_STATE`；`granted` 逐项告诉手环哪个能力不可用，手环据此把「通话/短信」按钮变成提示而不是发出去再报错。
+
+### 命令（手环 → 手机，仍是 `cmd` tag）
+
+| action | 手机行为 | 应答 |
+| --- | --- | --- |
+| `get_callcfg` | 立刻回一版 `callcfg` | `ok:callcfg` |
+| `call` | `TelecomManager.placeCall` + 指定卡 | `ok:call=dialing` / `error:call-perm` / `error:call-failed` |
+| `sms` | `SmsManager` 按 subId 发送，带 PendingIntent 回执 | 先 `ok:sms=queued`，真发出后补 `ok:sms=sent`，失败 `error:sms=failed:<code>` |
+
+### 拨号为什么不用 ACTION_CALL
+
+`placeCall` 直接交给系统通话栈，不经过"后台启动 Activity"的限制，所以手环在手机锁屏/息屏时点一下也能拨出去；`ACTION_CALL` 走 `startActivity`，从后台服务发起会被 BAL 静默吞掉（调用成功但不弹界面）。`placeCall` 抛错时才退到 shell：`am start -a android.intent.action.CALL` + `--ei com.android.phone.extra.slot`，shell uid 不受 BAL 限制。
+
+### 双卡怎么对上号
+
+主键一律用 **subId**（不用卡槽，天然兼容 eSIM 多端口），PhoneAccountHandle 按四级降级匹配：
+
+1. 反射 `PhoneAccount#getSubscriptionId()`（AOSP 设置页的映射方式，公开 API 里没有）；
+2. `handle.id` 与 ICCID 完全相同；
+3. 运营商名/卡名唯一对上；
+4. 账户数与卡数一致时按顺序对应（最弱）。
+
+四级都不中就不带 handle，走系统默认卡——**能拨出去比卡选对更重要**。手环上发 `probe_telecom` 可把四级的命中结果打进日志，真机排查直接看 `probe` 那一行。
+
+### 权限
+
+`CALL_PHONE`、`SEND_SMS`、`READ_CONTACTS`、`READ_PHONE_STATE` 均为运行时权限，首次在手机端「通讯」卡片点「开启通话与短信权限」时申请。通讯录只在导入时读，读完不缓存号码列表。
+
+### 风险点
+
+- HyperOS 的省电策略可能冻住后台进程，通话/短信命令就没人接。遇到"手环发了没反应"，先确认手机端 App 还在前台服务列表里。
+- MIUI/HyperOS 对第三方 App 后台发短信有风控（频率高的会被拦），失败码会通过 `error:sms=failed:<code>` 返回。
+- 短信回执只代表"交给了运营商"，不代表对方收到。
+
+
+---
+
+# 2026-12-05 · 手环 1.0.0beta（37）/ 手机 1.0.0beta（47）：首个对外发包（定名 + 个人设置 + 手机隐私门禁）
+
+> 该版本作为首个对外分享的包：两端版本号统一 `1.0.0beta`，手环 versionCode 37、手机 versionCode 47，包名仍是 `com.example.bandbridge`。
+
+## 发包前的收尾（用户逐条提的）
+
+- **页面统一**：手机端「问题反馈」「开放源代码许可」原来是系统 `AlertDialog`，白底白光，跟深色极光页面完全两张皮。改成自绘深色弹窗 `showGlassDialog()`：遮罩 `0xD905070C` + 不透明卡片 `dialogCard()`（`0xFF0D181E` / 圆角 24 / 1dp 描边 + 顶部 sheen），按钮沿用原来的玻璃底与青绿渐变；正文超过 380dp 才滚，短文案不留空白。隐私条款页同样换成 `dialogCard()`。
+- **项目公告 → 使用方式**：手环屏放不下公告，公告挪到手机端也没人读，改成 6 步使用说明（装 App 给权限 → AstroBox 装同名 rpk → 三个胶囊变绿 → 控制页 → 显示页 → 保存同步）。
+- **反馈文案**：两端统一为「反馈时请附上手机型号以及应用日志。」
+- 手机端「关于与支持」的手环版本行同步为 `1.0.0beta（37）`。
+- **调试入口换图标**：右上角原来是一个「···」，用户反馈「三个点不好理解」。改成自绘小虫子图标（`res/drawable-nodpi/ic_debug.png`，GDI+ 画的 96×96：圆头 + 椭圆身体 + 三对腿 + 触角，运行时 `setColorFilter(Ui.ACCENT)`）。首次引导气泡与使用方式第 3 条的「右上角的按钮 / 「···」」也一并改成「小虫子」。
+- **图标交互改为「就地变返回」**：第一版是「图标隐藏 + 旁边出现一个『‹ 返回』文本」，实际点开个人设置却看到返回箭头长在旁边（调试图标的位置），点开调试页同理，用户直接指出「我点的位置没变，旁边那个变了，逻辑反了」。现在改成两个图标各自就地切换：进个人设置 → 头像位变 `ic_back`、虫子不动；进调试页 → 虫子位变 `ic_back`、头像不动；再点一下同一个位置即返回。两个按钮统一 40dp、6dp padding，`headerAction` 字段与互斥显隐逻辑全部删除。
+- **两个图标视觉体量对齐**：用户指出「这两个图标大小不一致」，实测 `ic_profile` 有效覆盖 3884 像素当量、旧 `ic_debug` 只有 3066 且内容偏上（y0-76）。虫子重画为 y3-88、腿加粗到 7px、身体拉长到 58，`ic_back` 笔画加粗到 12px 并放大到 x20-72 / y8-88，三个图标在 40dp 框内视觉占位基本一致。
+- **可操控区内缩给了默认值**：以前默认 0（= 整屏），现在左右默认内缩**屏幕宽度的 1/3**（1440 宽 → 480），上下仍默认 0。`GestureTools.defaultInsetX(w) = w / 3`，`usableRect()` 与 `MainActivity.loadConfig()` 共用同一个函数；prefs 键改成 `inset_x_v1` / `inset_y_v1`，否则已经存过 `inset_x=0` 的旧值会把默认盖掉。填 0 仍是「用满整屏」，输入框清空回落默认值。界面上不加任何说明文字，只改数值。
+- **最后两个白底弹窗也统一了**：「手环可触摸区」「内缩」这两个输入弹窗还在用系统 `AlertDialog`，是仅剩的白底。新增 `showGlassInput()`（`showGlassDialog` 同一套 `dialogCard()` 皮肤 + 深色输入框 + 玻璃次按钮），弹窗自动聚焦第一格并拉起数字键盘。至此 `MainActivity` 里不再有 `AlertDialog` 引用。
+
+## 定名
+
+中文「腕舵」、英文「BandPilot」正式定稿。改的是**贴皮**：`quickapp/src/manifest.json` 的 `name`、首页标题、`AndroidManifest.xml` 的 `android:label`（含音乐卡片 label）、`BridgeService` 前台通知标题、手机端头部标题与剪贴板标签、文档与部署教程。
+
+包名仍然 `com.example.bandbridge`，没有跟着改名：改包名等于两端都要卸载重装、Shizuku 重新授权、手环节点权限重给，唯一收益是名字好看，不划算。
+
+## 手环个人设置页（新增 `pages/about/about.ux`）
+
+- 入口：首页 `.brandrow` 内新增 `.brandhit`，「腕舵」文字 + 15px 头像图标同属一个热区，点任意一处进设置页。图标是 GDI+ 现画的 48×48 透明 PNG（`src/common/profile.png`），不用字形，避免 Vela 字体缺字渲染成方块。
+- 页内三块：关于与支持（项目名称 / 版本号 / 作者 哈哈宫本武藏*酷安）、问题反馈、开放源代码许可。**第一版曾放「项目公告」，后按实际使用砍掉**：手环屏一行十来个字，公告放不下也没人会在表盘上读，公告归手机端。
+- 版本号：手环读 `APP_VER`；手机版本来自 `config.appVer`（本轮给 `sendConfig` 新增字段），没连手机显示「未连接」。
+- 查看源代码：手环没浏览器，发 `cmd{action:"open_url", url:...}`，手机 `openUrl()` 用 `ACTION_VIEW` 打开；只放行 http/https，拒绝其它 scheme。新增回执 `ok:url=opened` / `error:url-invalid` / `error:url-failed`。
+- 问题反馈：展开显示邮箱 `2160823054@qq.com`、QQ 群 `1131041593`。
+- 开放源代码许可：Shizuku 13.1.5（Apache-2.0）、小米穿戴 SDK 1.4（官方组件，非开源）、Vela 快应用框架（系统内置）。
+
+## 手机端个人设置（`sectionAbout`，第 4 个分区）
+
+- 起因：手环上做了入口，用户拿手机 App 找不到，问「怎么没有个人设置入口」。手机上原本只有右上角「···」进调试页，没有任何关于/反馈入口。
+- 入口：标题「腕舵」右侧新增头像图标（`res/drawable-nodpi/ic_profile.png`，GDI+ 现画的 96×96 白色圆环人像，运行时 `setColorFilter(Ui.ACCENT)`）。与手环同位置、同视觉。
+- 分区：不占 tab，`selectSection(3)` 切换；进入后右上角入口原地变「‹ 返回」，底部悬浮保存条同时收起（这一页没有要保存的开关）。
+- 内容：项目公告（3 条，定名 / 手环端取消条款 / 手环入口说明）、关于与支持（项目名、手机版本取 `BuildConfig`、手环版本、作者）、查看源代码（直接 `ACTION_VIEW`）、问题反馈（Dialog，可一键复制邮箱/群号）、开放源代码许可（Dialog）、隐私与免责声明全文（全屏只读，随时可看，不写任何标记）。
+- 后续注意：`sectionAbout` 必须在 `selectSection(0)` 之前建好，否则首次 `fadeSection` 会 NPE。
+
+## 隐私政策与免责声明（仅手机端）
+
+- 手环端**不做门禁、不放条款、不存同意标记**，`manifest.json` 里为此加的 `system.storage` 一并撤掉。手环只走蓝牙、不联网不落盘，条款在 168×~320 的屏上放不下，放上去也只是摆设。
+- 手机：`SharedPreferences("band_cfg").privacy_agreed_v1`。`onCreate` 拆出 `beginSession()`，未同意不执行；不同意走 `finishAndRemoveTask()`。全屏遮罩不用 AlertDialog，条款才能滚动读完并挡住底部保存条。
+- `BridgeService.onCreate` 同样判这个 key：堵住 `BootReceiver` 开机自启绕过门禁的路径（先 `startForegroundCompat()` 再 `stopSelf()`，避免前台服务超时崩）。
+
+## 踩坑
+
+- `MainActivity` 里在 `TextView.apply {}` 内直接写 `rootView.removeView(...)` 编译不过：`rootView` 命中了 `View.getRootView()`，必须写 `this@MainActivity.rootView`。
+
+# 2026-12-05 下午 · 1.0.0beta 定稿补丁：手环主页去个人入口 + 配置空值兜底
+
+> 版本号不变（手环 37 / 手机 47），只改行为。两端产物重新打包：rpk 73,084 B、APK 221,312 B。
+
+## 手环端 UI
+
+- **删掉主页「个人」入口**：用户明确「个人界面只属于手机端 App」。去掉 `.brandhit` 热区与 `profile.png` 图标，标题行只剩「腕舵」+ 屏幕状态；`pages/about` 移出 router，`about.ux` 与 `common/profile.png` 一并删除。
+- **副标题截断**：`BANDPILOT · PHONE GLASS` 在 168 设计宽下超出 brandbox 可用宽被裁掉，改为纯 `BANDPILOT`。
+
+## 修「切回小米运动健康后只剩截屏/录屏」
+
+根因不在链路，在配置下发空值：`prefs["buttons"]` 只有点过「保存并同步」才写入，全新安装/清数据时读到空数组，手环 `onConfig` 照单全收成 `cfgButtons = []`，只补回自己两个兜底按钮，于是整页只剩「截屏」「录屏」；`status: []` 同理让状态卡片全空。手机日志可佐证：出问题那段 `config saved` 一条都没有。
+
+三处兜底：
+
+1. `BridgeService.resolvedPrefArray()`：空值、或只剩 `["wifi","data"]` 的历史残配置，一律回落出厂默认（7 状态 + 14 按钮）并写回 prefs，空数组不再出现在报文里。
+2. `MainActivity.saveAndPush()`：按钮网格未建好时 `buttonChips` 为空，以前会写出残配置；现在按全选处理。`loadConfig()` 遇到只剩兼容项的旧配置也恢复成全选。
+3. 手环 `onConfig`：空数组不采纳，维持出厂默认，状态行显示「手机端暂无配置 · 用出厂默认」；诊断回包增加 `btn=` / `st=` 计数。
+
+## interconn 两处加固
+
+- `available` 改为严格判定 `getApkStatus() === 'CONNECTED'`（原来直接把字符串当布尔返回，任何非空值都为真，「未连接」也会显示「连接中」）。
+- `send()` 增加 3 秒超时兜底：底层通道挂掉时 `success`/`fail` 可能都不回调，Promise 会永久 pending，页面因此永停「连接中」。
+
+## 连接问题的结论（供后续参考）
+
+1.0.0beta 装好后「连不上」实测为 **BLE 链路整条断开**，非协议/混淆/签名回归：系统蓝牙日志 `eventid 917020102 ErrorCode=1`，`dumpsys bluetooth_manager` 里手环各 Profile `Connected count: 0`；App 自愈执行 `cmd bluetooth_manager disable/enable` 后节点恢复，手环立刻回 `st=ready`、`ack:pong` 全回流。触发源是 AstroBox 侧载占用 BLE 通道后小米运动健康不自愈，恢复手段见 `docs/工程笔记.md`。
+
+## 清理
+
+- 删除 `debug/`（336 MB 截图/dump/历史包/反编译目录）、`logs/`、`.workbuddy/`、双端构建目录、手环端死源码；`.workbuddy/memory` 里的平台踩坑结论已整理进 `docs/工程笔记.md`。

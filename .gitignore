@@ -1,0 +1,42 @@
+# ============================================================
+# BandPilot / band-remote .gitignore
+# 目录约定与入库边界见 docs/REPOSITORY-RULES.md
+# ============================================================
+
+# ---------- 依赖 ----------
+quickapp/node_modules/
+
+# ---------- 构建产物（本地可重新生成，不入库）----------
+quickapp/build/
+quickapp/dist/
+# aiot-toolkit 打包时会临时新建这个目录再迁走，出现即忽略
+/.temp_quickapp/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+**/build/outputs/
+# 对外发分享包（从构建产物复制并改名，不入库）
+/release/
+
+# ---------- 本地调试产物 / 运行日志（仅锚定仓库根目录，避免误伤 src/debug 等源码目录）----------
+# debug/ 下全部是截图、UI dump、历史 APK/RPK/压缩包、反编译目录、版本快照
+/debug/
+/logs/
+*.log
+
+# ---------- Agent 工作目录（本地记忆、临时脚本、中间 jar/pem）----------
+/.workbuddy/
+
+# ---------- 签名私钥（公钥证书可入库，私钥绝不提交）----------
+**/private.pem
+**/*.key
+**/*.keystore
+**/*.jks
+
+# ---------- IDE / 系统噪声 ----------
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini

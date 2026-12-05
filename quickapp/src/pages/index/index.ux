@@ -1,0 +1,1850 @@
+<template>
+  <scrollview class="page" scroll-direction="vertical" show-scrollbar="false" ontouchstart="onPageTouchStart" ontouchmove="onPageTouchMove" ontouchend="onPageTouchEnd">
+    <div class="inner">
+    <div class="recwrap" if="{{ recording && !gestureMode }}">
+      <div class="recpill" onclick="stopRecord">
+        <div class="recdot"></div>
+        <text class="rectitle">录屏中</text>
+        <text class="rectime">{{ recordTimeText }}</text>
+        <text class="recstop">停止</text>
+      </div>
+    </div>
+    <div class="topbar" if="{{ !gestureMode }}">
+      <div class="brandbox">
+        <div class="brandrow">
+          <text class="brand">腕舵</text>
+          <text class="brandscreen" if="{{ showScreenStatus && screenKnown }}">· {{ screenText }}</text>
+        </div>
+        <text class="brand-sub">BANDPILOT</text>
+      </div>
+      <div class="linkpill" style="background-color: {{ linkBg }}; border-color: {{ linkBorder }};">
+        <text class="linktext" style="color: {{ linkColor }};">{{ linkText }}</text>
+      </div>
+    </div>
+
+    <div class="tiles" if="{{ !gestureMode }}">
+      <div class="tile" if="{{ showBattery }}" style="width: {{ tileWidth }};">
+        <div class="trow">
+          <text class="tlabel">电量</text>
+          <text class="tvalue">{{ batteryText }}</text>
+        </div>
+        <div class="bar"><div class="fill" style="width: {{ batteryWidth }}; background-color: {{ batteryColor }};"></div></div>
+      </div>
+
+      <div class="tile" if="{{ showMusic }}" style="width: {{ tileWidth }};">
+        <div class="trow">
+          <text class="tlabel">媒体</text>
+          <text class="tvalue">{{ musicText }}</text>
+        </div>
+        <div class="bar"><div class="fill" style="width: {{ musicWidth }}; background-color: #85b7eb;"></div></div>
+      </div>
+
+      <div class="tile" if="{{ showRing }}" style="width: {{ tileWidth }};">
+        <div class="trow">
+          <text class="tlabel">铃声</text>
+          <text class="tvalue">{{ ringText }}</text>
+        </div>
+        <div class="bar"><div class="fill" style="width: {{ ringWidth }}; background-color: #fac775;"></div></div>
+      </div>
+
+      <div class="tile" if="{{ showBrightness }}" style="width: {{ tileWidth }};">
+        <div class="trow">
+          <text class="tlabel">亮度</text>
+          <text class="tvalue">{{ brightnessText }}</text>
+        </div>
+        <div class="bar"><div class="fill" style="width: {{ brightnessWidth }}; background-color: #9fe1cb;"></div></div>
+      </div>
+
+      <div class="tile" if="{{ showWifiStatus }}" style="width: 100%; background-color: {{ wifiColor }};" onclick="cmdWifi">
+        <div class="trow">
+          <text class="tlabel">WiFi</text>
+          <text class="tvalue small">{{ wifiText }}</text>
+        </div>
+      </div>
+
+      <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};" onclick="cmdData">
+        <div class="trow">
+          <text class="tlabel">蜂窝数据</text>
+          <text class="tvalue small">{{ dataStateText }}</text>
+        </div>
+        <text class="simline" if="{{ sim1 }}">{{ sim1 }}</text>
+        <text class="simline" if="{{ sim2 }}">{{ sim2 }}</text>
+        <text class="simline" if="{{ !sim1 }}">{{ simEmpty }}</text>
+      </div>
+    </div>
+
+    <div class="mcard" if="{{ musicOn && !gestureMode }}">
+      <div class="mhead">
+        <text class="mapp" if="{{ musicAppName }}">{{ musicAppName }}</text>
+        <text class="mstate">{{ musicStateText }}</text>
+      </div>
+      <text class="mtitle">{{ musicTitleText }}</text>
+      <text class="martist" if="{{ musicArtistText }}">{{ musicArtistText }}</text>
+      <div class="mrow">
+        <text class="mbtn" onclick="cmdMusicPrev">◀◀</text>
+        <text class="mbtn main" onclick="cmdMusicToggle">{{ musicPlaying ? '‖' : '▶' }}</text>
+        <text class="mbtn" onclick="cmdMusicNext">▶▶</text>
+      </div>
+    </div>
+
+    <div class="grid" if="{{ !gestureMode }}">
+      <text class="btn" if="{{ showMediaDown }}" style="width: {{ btnWidth }};" onclick="cmdMediaDown">媒体 −</text>
+      <text class="btn" if="{{ showMediaUp }}" style="width: {{ btnWidth }};" onclick="cmdMediaUp">媒体 ＋</text>
+      <text class="btn" if="{{ showRingDown }}" style="width: {{ btnWidth }};" onclick="cmdRingDown">铃声 −</text>
+      <text class="btn" if="{{ showRingUp }}" style="width: {{ btnWidth }};" onclick="cmdRingUp">铃声 ＋</text>
+      <text class="btn" if="{{ showBrightDown }}" style="width: {{ btnWidth }};" onclick="cmdBrightnessDown">亮度 −</text>
+      <text class="btn" if="{{ showBrightUp }}" style="width: {{ btnWidth }};" onclick="cmdBrightnessUp">亮度 ＋</text>
+      <text class="btn" if="{{ showAirplane }}" style="width: {{ btnWidth }}; background-color: {{ airplaneColor }};" onclick="cmdAirplane">飞行</text>
+      <text class="btn" if="{{ showTorch }}" style="width: {{ btnWidth }}; background-color: {{ torchColor }};" onclick="cmdTorch">手电</text>
+      <text class="btn" if="{{ showHotspot }}" style="width: {{ btnWidth }}; background-color: {{ hotspotColor }};" onclick="cmdHotspot">热点</text>
+      <text class="btn" if="{{ showScreen }}" style="width: {{ btnWidth }};" onclick="cmdScreen">锁/亮屏</text>
+      <text class="btn" if="{{ showScreenshot }}" style="width: {{ btnWidth }};" onclick="cmdScreenshot">截屏</text>
+      <text class="btn" if="{{ showRecord }}" style="width: {{ btnWidth }}; background-color: {{ recordColor }};" onclick="cmdRecord">{{ recording ? '停止录屏' : '录屏' }}</text>
+      <text class="btn" if="{{ showGesture }}" style="width: {{ btnWidth }}; background-color: rgba(151,196,89,0.18);" onclick="cmdGesture">手势</text>
+      <text class="btn" if="{{ showApps }}" style="width: {{ btnWidth }}; background-color: rgba(122,168,255,0.16);" onclick="openApps">应用</text>
+      <text class="btn" if="{{ showCall }}" style="width: {{ btnWidth }}; background-color: rgba(127,224,208,0.18);" onclick="openCall">通讯</text>
+    </div>
+
+    <div class="gpad" if="{{ gestureMode }}">
+      <div class="ghead">
+        <text class="gtitle" if="{{ !gestureSettings }}">滑动控制</text>
+        <text class="gtitle" if="{{ gestureSettings }}">循环方案</text>
+        <div class="gactions">
+          <text class="gclose" if="{{ !gestureSettings }}" onclick="openGestureSettings">设置</text>
+          <text class="gclose" if="{{ gestureSettings }}" onclick="closeGestureSettings">返回</text>
+          <text class="gclose" onclick="closeGesture">关闭</text>
+        </div>
+      </div>
+
+      <div class="gcol" if="{{ showCrossPad }}">
+        <div class="gswipe" if="{{ opMode === 'gesture' }}">
+          <text class="gbig">{{ padFeedback }}</text>
+          <text class="gsub">整页可滑 · 上 / 下 / 左 / 右</text>
+          <text class="gsub2">退出请点右上角“关闭”</text>
+        </div>
+        <div class="gcross" if="{{ opMode === 'click' }}">
+          <div class="grow">
+            <text class="gkey" onclick="tapUp">↑</text>
+          </div>
+          <div class="grow">
+            <text class="gkey" onclick="tapLeft">←</text>
+            <text class="gcdir">{{ padFeedback }}</text>
+            <text class="gkey" onclick="tapRight">→</text>
+          </div>
+          <div class="grow">
+            <text class="gkey" onclick="tapDown">↓</text>
+          </div>
+        </div>
+        <div class="glstatus" if="{{ loopRunning }}">
+          <text class="glrun">循环中 · {{ loopSent }} · {{ loopElapsedSec }}s</text>
+          <text class="glstop" onclick="loopStop">停止</text>
+        </div>
+      </div>
+
+      <div class="gcol" if="{{ showLoopSettings }}">
+        <div class="gsrow">
+          <text class="gslabel">方向</text>
+          <text class="gsdir" style="background-color: {{ loopDirUpColor }};" onclick="setLoopUp">↑</text>
+          <text class="gsdir" style="background-color: {{ loopDirDownColor }};" onclick="setLoopDown">↓</text>
+          <text class="gsdir" style="background-color: {{ loopDirLeftColor }};" onclick="setLoopLeft">←</text>
+          <text class="gsdir" style="background-color: {{ loopDirRightColor }};" onclick="setLoopRight">→</text>
+        </div>
+        <div class="gsrow">
+          <text class="gslabel">最短</text>
+          <text class="gsval">{{ loopMinSec }}s</text>
+          <text class="gsbtn" onclick="loopMinDown">−</text>
+          <text class="gsbtn" onclick="loopMinUp">＋</text>
+        </div>
+        <div class="gsrow">
+          <text class="gslabel">最长</text>
+          <text class="gsval">{{ loopMaxSec }}s</text>
+          <text class="gsbtn" onclick="loopMaxDown">−</text>
+          <text class="gsbtn" onclick="loopMaxUp">＋</text>
+        </div>
+        <div class="gsrow">
+          <text class="gslabel">次数</text>
+          <text class="gsval">{{ loopCountText }}</text>
+          <text class="gsbtn" onclick="loopCountDown">−</text>
+          <text class="gsbtn" onclick="loopCountUp">＋</text>
+        </div>
+        <text class="gsnote">间隔随机 · “无限”会一直执行 · 改参数后重开生效</text>
+        <div class="gsactions">
+          <text class="gsstart" onclick="loopStart">{{ loopRunning ? '重新开始' : '开始循环' }}</text>
+          <text class="gsstop" onclick="loopStop">停止</text>
+        </div>
+        <text class="gsstate">{{ loopStateText }}</text>
+        <text class="gscalib" onclick="startCalib">校准屏幕 {{ padW }}×{{ padTouchH }}</text>
+      </div>
+    </div>
+
+    <div class="footer" if="{{ !gestureMode }}">
+      <text class="status">{{ statusText }}</text>
+      <text class="refresh" onclick="refresh">刷新</text>
+    </div>
+    </div>
+  </scrollview>
+</template>
+
+<script>
+import Interconn from '../../utils/interconn'
+import router from '@system.router'
+import prompt from '@system.prompt'
+
+const DEFAULT_STATUS = ['battery', 'screen', 'music', 'ring', 'brightness', 'wifi', 'cellular']
+const DEFAULT_BUTTONS = [
+  'media_down', 'media_up', 'ring_down', 'ring_up',
+  'bright_down', 'bright_up', 'airplane', 'torch',
+  'hotspot', 'screen', 'screenshot', 'record', 'gesture', 'apps'
+]
+const LOOP_COUNTS = [0, 5, 10, 20, 30, 50, 100]
+// 手环逻辑坐标基准：designWidth=168，高度按竖屏手环常见比例(约1.9)估算。
+// manifest 未声明 system.device，拿不到真实屏幕尺寸；用于把手环触摸起点归一化到 0-1。
+// 这两个值只是出厂默认，正式值由手机下发（用户可在手机端改，或手环上校准一次）。
+const PAD_W = 168
+const PAD_H = 320
+// 实际可触摸高度：实测手指贴到手环最底边时 clientY 只到 ~240（0.75×320），
+// 底部 25% 被圆角/系统区吃掉。手势归一化必须按这块“真正摸得到的区域”算，
+// 否则手环上滑到底，映射到手机还停在中下部，永远触发不了手机的系统 Home 手势。
+const PAD_TOUCH_H = 240
+
+// 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
+const APP_VER = '1.0.0beta'
+
+// 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
+// 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
+const FIXED_GEO = {
+  up: { sx: 0.50, sy: 0.86, len: 0.52, dur: 200 },
+  down: { sx: 0.50, sy: 0.14, len: 0.52, dur: 200 },
+  left: { sx: 0.965, sy: 0.50, len: 0.62, dur: 200 },
+  right: { sx: 0.035, sy: 0.50, len: 0.62, dur: 200 }
+}
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+
+export default {
+  private: {
+    status: 'init',
+    lastResult: '',
+    // 链路可信源：最后一次收到手机应答的时间戳。socket 的 open/close 只是传输层
+    // 事件，页面切换/蓝牙重连时会抖动，不能当"手机是否活着"的依据。
+    lastAckAt: 0,
+    diagSeq: 0,
+    batteryPercent: -1,
+    batteryCharging: false,
+    music: -1,
+    musicMax: 150,
+    // 手环音乐卡片（手机端「音乐卡片」推过来的）
+    musicOn: false,
+    musicGranted: false,
+    musicActive: false,
+    musicPlaying: false,
+    musicTitle: '',
+    musicArtist: '',
+    musicApp: '',
+    musicTarget: '',
+    // 通讯：手机端「通讯」卡片打开时，首页多一个入口
+    callOn: false,
+    ring: -1,
+    ringMax: 15,
+    ringMode: '',
+    brightness: -1,
+    brightnessMax: 255,
+    brightnessAuto: false,
+    wifiConnected: false,
+    wifiSsid: '',
+    wifiSignal: -1,
+    airplane: false,
+    torch: false,
+    hotspot: false,
+    wifiOn: false,
+    dataOn: false,
+    btOn: false,
+    screenOn: false,
+    screenKnown: false,
+    sims: [],
+    simCount: 0,
+    cellError: '',
+    cfgColumns: 2,
+    cfgStatus: DEFAULT_STATUS,
+    cfgButtons: DEFAULT_BUTTONS,
+    recording: false,
+    recordSeconds: 0,
+    gestureMode: false,
+    gestureSettings: false,
+    lastSwipeAt: 0,
+    // 操作方式：gesture=整页滑动复刻；click=十字方向键固定滑动
+    opMode: 'gesture',
+    // 手环可触摸区尺寸，默认出厂值，手机可下发覆盖
+    padW: PAD_W,
+    padTouchH: PAD_TOUCH_H,
+    calibrating: false,
+    padTouchX: null,
+    padTouchY: null,
+    padTouchAt: 0,
+    padFeedback: '在屏幕上滑动',
+    loopRunning: false,
+    loopDir: 'down',
+    loopMinSec: 3,
+    loopMaxSec: 8,
+    loopCount: 0,
+    loopSent: 0,
+    loopNextSec: 0,
+    loopElapsedSec: 0,
+    loopDone: false,
+    loopError: '',
+    recordTimer: null,
+    watchTimer: null,
+    linkTimer: null,
+    cmdTimer: null,
+    configTimer: null,
+    loopTicker: null,
+    loopSyncTimer: null,
+    pendingAction: ''
+  },
+
+  onInit() {
+    this.conn = new Interconn()
+    this.conn.addStatusListener((s) => {
+      // 关键：socket 的 open/close/error 只是底层传输事件，页面切换、蓝牙重连、
+      // 手机切前台都会让它抖动。它不代表"手机端应用是否应答"。
+      // 之前 open 覆盖 status 造成"连接中"，close 又直接 markLost 造成"手机无响应"。
+      // 现在 socket 事件只上报诊断，业务状态完全由 ping/pong 应答流决定。
+      this.diagToPhone('socket:' + s + '|status=' + this.status)
+    })
+    this.conn.addListener('status', (msg) => this.onStatus(msg))
+    this.conn.addListener('record', (msg) => this.onRecord(msg))
+    this.conn.addListener('config', (msg) => this.onConfig(msg))
+    this.conn.addListener('loop', (msg) => this.onLoop(msg))
+    this.conn.addListener('music', (msg) => this.onMusic(msg))
+    this.conn.addListener('callcfg', (msg) => {
+      // 只关心开关：入口显不显示。联系人与卡片细节在 pages/phone 里自己拉
+      this.callOn = !!msg.on
+    })
+    this.conn.addListener('ack', (msg) => this.onAck(msg))
+  },
+
+  onShow() {
+    // 关键修复：从「应用」等子页返回时，全局单例 conn 的 onmessage 被子页覆盖，
+    // 导致本页收不到 ack（诊断日志已证实）。每次可见都重挂分发器到本页监听表。
+    this.conn.rebindDispatcher()
+    this.stopWatchTimer()
+    // 息屏/切后台再回来不重置手势页，否则会掉回腕舵主页
+    // 返回页面时不再无条件打回"连接中"：若最近 4.5 秒内收到过手机应答，
+    // 直接维持 ready，避免"点开应用→返回"这个高频动作反复闪"连接中"。
+    const alive = this.lastAckAt > 0 && (Date.now() - this.lastAckAt < 4500)
+    this.status = !this.conn.available ? 'no-bridge' : (alive ? 'ready' : 'checking')
+    this.diagToPhone('onShow|alive=' + alive + '|status=' + this.status + '|ver=' + APP_VER + '|mode=' + this.opMode)
+    // 页面重新可见时屏幕状态可能已经变了，先标未知，等下面 get_status 回来再显示
+    this.screenKnown = false
+    // 从应用页返回时清掉上次残留的链路误报，别让旧文案盖住新状态
+    if (this.lastResult === '手机无响应') this.lastResult = ''
+    // 进入即做一次 ping + 拉状态；页面可见期间每 30s 再做一次。
+    // 不依赖 getApkStatus()（它只代表手机端装了 App，不代表蓝牙链路真的通）。
+    this.checkLink()
+    this.watchTimer = setInterval(() => this.checkLink(), 30000)
+    // 请求手环显示配置（手机端保存的）
+    this.conn.send('cmd', { action: 'get_config' }).catch(() => {})
+    // 音乐卡片：手机端只在会话变化时推，进页面时主动拉一次，避免看到上一条残留
+    this.conn.send('cmd', { action: 'get_music' }).catch(() => {})
+    // 通讯入口：开关状态随配置推过来，进页面也主动拉一次
+    this.conn.send('cmd', { action: 'get_callcfg' }).catch(() => {})
+    // 循环可能在上次息屏后继续跑；先立即取一次，再晚 1.2 秒补一次，避开蓝牙刚唤醒的丢包
+    this.conn.send('cmd', { action: 'loop_status' }).catch(() => {})
+    this.requestLoopStatus(1200)
+    if (this.loopRunning) this.startLoopTicker()
+    this.syncRecordTimer()
+  },
+
+  onHide() {
+    this.stopWatchTimer()
+    this.stopRecordTimer()
+    this.clearLinkTimer()
+    this.clearConfigTimer()
+    this.clearLoopSyncTimer()
+    this.stopLoopTicker()
+  },
+
+  // 手环右滑/实体返回键会走系统返回；不拦截就会直接退出快应用。
+  onBackPress() {
+    if (this.gestureSettings) {
+      this.gestureSettings = false
+      return true
+    }
+    if (this.gestureMode) {
+      // 手环系统的“从左边边缘右滑返回”会走到这里，没有触摸坐标可用；
+      // 用固定贴左边界的参数发，才能在手机上真正触发侧边返回手势。
+      this.swipeGesture('right', '右滑', FIXED_GEO.right)
+      return true
+    }
+    return false
+  },
+
+  checkLink() {
+    this.clearLinkTimer()
+    if (!this.conn.available) {
+      this.status = 'no-bridge'
+      this.screenKnown = false
+      this.diagToPhone('check:no-bridge')
+      return
+    }
+    // 只有"距上次应答超过 4 秒"才算真断线；刚 ping 过就不再重复置 checking，
+    // 避免返回页面时把已经 ready 的状态又打回"连接中"。
+    const alive = this.lastAckAt > 0 && (Date.now() - this.lastAckAt < 4500)
+    if (alive) {
+      this.status = 'ready'
+    } else {
+      this.status = 'checking'
+    }
+    this.diagToPhone('check:ping|alive=' + alive + '|gap=' + (this.lastAckAt ? Date.now() - this.lastAckAt : -1))
+    this.conn.send('cmd', { action: 'ping' }).then(() => {
+      // 发出去了不等于对方收到了：4 秒内没有任何应答才判定断线。
+      // 判定时用 lastAckAt 复核，避免旧定时器到期覆盖刚收到的新应答。
+      this.linkTimer = setTimeout(() => {
+        if (Date.now() - this.lastAckAt > 4500) {
+          this.diagToPhone('watchdog:lost|gap=' + (Date.now() - this.lastAckAt))
+          this.markLost()
+        } else {
+          this.diagToPhone('watchdog:skipped-fresh-ack')
+        }
+      }, 4000)
+      if (this.gestureMode) this.requestLoopStatus(1200)
+    }).catch(() => {
+      this.diagToPhone('check:send-fail')
+      this.markLost()
+    })
+    this.refresh()
+  },
+
+  markReady() {
+    // 收到任何手机应答 = 链路活着。刷新时间戳作为唯一可信源。
+    this.lastAckAt = Date.now()
+    this.status = 'ready'
+    // 链路恢复后只清链路类误报，保留用户操作反馈（如"媒体音量 5"）
+    if (this.lastResult === '手机无响应' || this.lastResult === '发送失败 · 手环未连接') {
+      this.lastResult = ''
+    }
+    this.clearLinkTimer()
+  },
+
+  markLost() {
+    this.status = 'close'
+    this.screenKnown = false
+    this.lastResult = '手机无响应'
+    this.clearLinkTimer()
+  },
+
+  /** 把手环内部状态打到手机 logcat（手机端 diag action 只记日志不回包） */
+  diagToPhone(text) {
+    this.diagSeq++
+    const seq = this.diagSeq
+    // 节流：同序号段内不重复刷屏；失败静默，不影响主链路
+    try {
+      this.conn.send('cmd', {
+        action: 'diag',
+        seq: seq,
+        st: this.status,
+        gap: this.lastAckAt ? Date.now() - this.lastAckAt : -1,
+        msg: String(text || '')
+      }).catch(() => {})
+    } catch (e) {}
+  },
+
+  clearLinkTimer() {
+    if (this.linkTimer) {
+      clearTimeout(this.linkTimer)
+      this.linkTimer = null
+    }
+  },
+
+  stopWatchTimer() {
+    if (this.watchTimer) {
+      clearInterval(this.watchTimer)
+      this.watchTimer = null
+    }
+  },
+
+  onDestroy() {
+    this.stopWatchTimer()
+    this.stopRecordTimer()
+    this.clearLinkTimer()
+    this.clearCmdTimer()
+    this.clearConfigTimer()
+    this.clearLoopSyncTimer()
+    this.stopLoopTicker()
+    this.conn.removeAll()
+  },
+
+  onConfig(msg) {
+    this.markReady()
+    if (typeof msg.columns === 'number' && msg.columns >= 1) {
+      this.cfgColumns = msg.columns >= 2 ? 2 : 1
+    }
+    // 操作方式与手环触摸区尺寸：换手环/换手机时不用改代码
+    if (msg.opMode === 'click' || msg.opMode === 'gesture') this.opMode = msg.opMode
+    if (typeof msg.padW === 'number' && msg.padW >= 60) this.padW = msg.padW
+    if (typeof msg.padTouchH === 'number' && msg.padTouchH >= 60) this.padTouchH = msg.padTouchH
+    this.padFeedback = this.opMode === 'click' ? '点方向键' : '在屏幕上滑动'
+    if (Array.isArray(msg.status) && msg.status.length > 0) this.cfgStatus = msg.status
+    // 空数组一律不采纳：手机端从没保存过配置时会推空，采纳后整页只剩下面补的
+    // 截屏/录屏两个兜底按钮。没有配置就维持出厂默认，比给出一个空页面好。
+    if (Array.isArray(msg.buttons) && msg.buttons.length > 0) {
+      this.cfgButtons = msg.buttons.slice()
+      // 手机端还没迁移旧配置时，手环先补上新增按钮，避免升级后看不到入口
+      if (this.cfgButtons.indexOf('screenshot') < 0) this.cfgButtons.push('screenshot')
+      if (this.cfgButtons.indexOf('record') < 0) this.cfgButtons.push('record')
+      if (this.cfgButtons.indexOf('gesture') < 0) {
+        this.gestureMode = false
+        this.gestureSettings = false
+      }
+    }
+    const applied = Array.isArray(msg.buttons) && msg.buttons.length > 0
+    this.lastResult = applied
+      ? '配置已同步 · ' + this.cfgButtons.length + ' 个按钮'
+      : '手机端暂无配置 · 用出厂默认'
+    // 回一条带模式和尺寸的诊断，手机日志里能直接确认这份配置有没有被应用
+    this.diagToPhone('cfg|mode=' + this.opMode + '|pad=' + this.padW + 'x' + this.padTouchH +
+      '|btn=' + this.cfgButtons.length + '|st=' + this.cfgStatus.length + '|ver=' + APP_VER)
+  },
+
+  onLoop(msg) {
+    this.markReady()
+    this.loopRunning = !!msg.running
+    if (typeof msg.dir === 'string') this.loopDir = msg.dir
+    if (typeof msg.minSec === 'number') this.loopMinSec = msg.minSec
+    if (typeof msg.maxSec === 'number') this.loopMaxSec = msg.maxSec
+    if (typeof msg.count === 'number') this.loopCount = msg.count
+    if (typeof msg.sent === 'number') this.loopSent = msg.sent
+    if (typeof msg.nextSec === 'number') this.loopNextSec = msg.nextSec
+    if (typeof msg.elapsedSec === 'number') this.loopElapsedSec = msg.elapsedSec
+    this.loopDone = !!msg.done
+    this.loopError = msg.error || ''
+    if (this.loopRunning) this.startLoopTicker()
+    else this.stopLoopTicker()
+  },
+
+  onRecord(msg) {
+    this.markReady()
+    this.setRecordState(!!msg.recording, msg.recordSeconds || 0)
+  },
+
+  /**
+   * 手机端推来的音乐卡片状态。
+   * active=false 表示"目标 App 没在跑"或"没给通知使用权"，两种情况按钮行为不同：
+   * 前者点播放让手机去拉起，后者只能提示去手机端授权。
+   */
+  onMusic(msg) {
+    this.markReady()
+    this.musicOn = !!msg.on
+    this.musicGranted = !!msg.granted
+    this.musicActive = !!msg.active
+    this.musicPlaying = !!msg.playing
+    this.musicApp = msg.app || ''
+    this.musicTitle = msg.title || ''
+    this.musicArtist = msg.artist || ''
+    this.musicTarget = msg.target || ''
+  },
+
+  cmdMusicToggle() {
+    if (!this.musicGranted) {
+      this.toast('先去手机端开通知使用权')
+      return
+    }
+    if (this.musicActive) {
+      this.send('music_toggle', this.musicPlaying ? '暂停…' : '播放…')
+      // 会话状态由手机端推回来，这里只做乐观翻转，避免按钮看着没反应
+      this.musicPlaying = !this.musicPlaying
+    } else if (this.musicTarget) {
+      this.lastResult = '正在叫起 ' + this.musicTarget + '…'
+      this.toast('正在叫起 ' + this.musicTarget)
+      // 拉起要十几秒，别让 15 秒看门狗判定成"手机无响应"
+      this.clearCmdTimer()
+      this.conn.send('cmd', { action: 'music_wake' }).catch(() => {
+        this.toast('发送失败')
+      })
+    } else {
+      this.toast('手机端还没绑定播放器')
+    }
+  },
+
+  cmdMusicNext() {
+    if (!this.musicActive) {
+      this.toast('没有正在播放的应用')
+      return
+    }
+    this.send('music_next', '下一首…')
+  },
+
+  cmdMusicPrev() {
+    if (!this.musicActive) {
+      this.toast('没有正在播放的应用')
+      return
+    }
+    this.send('music_prev', '上一首…')
+  },
+
+  setRecordState(on, seconds) {
+    const next = typeof seconds === 'number' ? seconds : 0
+    this.recording = !!on
+    this.recordSeconds = next
+    if (this.recording) {
+      this.syncRecordTimer()
+    } else {
+      this.stopRecordTimer()
+    }
+  },
+
+  syncRecordTimer() {
+    if (!this.recording || this.recordTimer) return
+    this.recordTimer = setInterval(() => {
+      if (!this.recording) return
+      this.recordSeconds += 1
+    }, 1000)
+  },
+
+  stopRecordTimer() {
+    if (this.recordTimer) {
+      clearInterval(this.recordTimer)
+      this.recordTimer = null
+    }
+  },
+
+  onStatus(msg) {
+    this.markReady()
+    const b = msg.battery || {}
+    const v = msg.volume || {}
+    const br = msg.brightness || {}
+    const wifi = msg.wifi || {}
+
+    this.batteryPercent = typeof b.percent === 'number' ? b.percent : -1
+    this.batteryCharging = !!b.charging
+    this.music = typeof v.music === 'number' ? v.music : -1
+    this.musicMax = v.musicMax || 15
+    this.ring = typeof v.ring === 'number' ? v.ring : -1
+    this.ringMax = v.ringMax || 15
+    this.ringMode = v.mode || ''
+    this.brightness = typeof br.value === 'number' ? br.value : -1
+    this.brightnessMax = br.max || 255
+    this.brightnessAuto = !!br.auto
+    this.wifiConnected = !!wifi.connected
+    this.wifiSsid = wifi.ssid || ''
+    this.wifiSignal = typeof wifi.signal === 'number' ? wifi.signal : -1
+    this.airplane = !!msg.airplane
+    this.torch = !!msg.torch
+    this.hotspot = !!msg.hotspot
+    this.wifiOn = (typeof wifi.on === 'boolean') ? wifi.on : !!msg.wifiOn
+    this.dataOn = !!msg.dataOn
+    this.btOn = !!msg.btOn
+    this.screenKnown = false
+    if (typeof msg.screenOn === 'boolean') {
+      this.screenOn = msg.screenOn
+      this.screenKnown = true
+    }
+    this.setRecordState(!!msg.recording, msg.recordSeconds || 0)
+    const cell = msg.cellular || {}
+    this.sims = Array.isArray(cell.sims) ? cell.sims : []
+    this.simCount = typeof cell.count === 'number' ? cell.count : this.sims.length
+    this.cellError = cell.error || ''
+  },
+
+  refresh() {
+    this.conn.send('cmd', { action: 'get_status' }).catch(() => {})
+  },
+
+  onAck(msg) {
+    const raw = msg.msg || 'ack'
+    // 任何 ack 到达都证明手机活着：刷新时间戳。
+    // 之前的 bug：只认 pong，返回页面时 socket open 把 status 顶成 open，
+    // 而 pong 若因时序没被 route 到 onAck，4 秒看门狗就误判"手机无响应"。
+    this.diagToPhone('ack:' + raw + '|status=' + this.status)
+    this.markReady()
+    if (raw === 'pong' || raw === 'ok:loop=status') {
+      return
+    }
+    // 手电先按命令结果乐观更新，状态包随后再校准；避免 ack 到了按钮却没颜色
+    if (raw.indexOf('ok:torch=') === 0) {
+      this.torch = raw.indexOf('=on') > 0
+    }
+    if (raw.indexOf('ok:record=on') === 0) {
+      this.setRecordState(true, 0)
+    } else if (raw.indexOf('ok:record=off') === 0) {
+      this.setRecordState(false, 0)
+    }
+    if (raw === 'ok:loop=start') {
+      this.loopRunning = true
+      this.loopElapsedSec = 0
+      this.startLoopTicker()
+    }
+    if (raw === 'ok:loop=stop') {
+      this.loopRunning = false
+      this.stopLoopTicker()
+    }
+    this.markReady()
+    this.lastResult = this.fmtAck(raw)
+    if (raw.indexOf(':working') > -1) {
+      // 慢命令（飞行/数据/热点）先回 working，最终结果到了再清掉超时
+      return
+    }
+    this.clearCmdTimer()
+    this.pendingAction = ''
+    // 失败类回执才弹 toast，成功靠状态行 + 数值变化反馈，避免每点一次都打扰
+    if (/denied|need-manual|need-permission|need-confirm|error|unknown|failed|airplane-on|timeout/i.test(raw)) {
+      this.toast(this.lastResult)
+    }
+  },
+
+  fmtAck(raw) {
+    if (raw === 'hotspot:working') return '热点切换中…'
+    if (raw === 'data:working') return '数据切换中…'
+    if (raw === 'airplane:working') return '飞行切换中…'
+    if (raw === 'data:airplane-on') return '飞行模式开启，数据不可用'
+    if (raw.indexOf('ok:music=') === 0) return '媒体音量 ' + raw.slice(8)
+    if (raw.indexOf('ok:ring=') === 0) return '铃声音量 ' + raw.slice(7)
+    if (raw.indexOf('ok:brightness=') === 0) return '亮度 ' + raw.slice(13).replace('/255', '')
+    if (raw.indexOf('ok:airplane=') === 0) return '飞行 ' + (raw.indexOf('=on') > 0 ? '已开' : '已关') + (raw.indexOf('bt=off') > 0 ? ' · 蓝牙被关' : '')
+    if (raw.indexOf('ok:torch=') === 0) return raw.indexOf('=on') > 0 ? '手电已开' : '手电已关'
+    if (raw.indexOf('ok:hotspot=') === 0) return raw.indexOf('=on') > 0 ? '热点已开' : '热点已关'
+    if (raw.indexOf('ok:wifi=') === 0) return raw.indexOf('=on') > 0 ? 'WiFi 已开' : 'WiFi 已关'
+    if (raw.indexOf('ok:data=') === 0) return raw.indexOf('=on') > 0 ? '数据已开' : '数据已关'
+    if (raw.indexOf('ok:locked') === 0) return '已锁屏'
+    if (raw.indexOf('ok:woken') === 0) return '已亮屏'
+    if (raw.indexOf('ok:launched') === 0) return '应用已启动'
+    if (raw.indexOf('ok:screenshot=') === 0) return '已截屏 · 保存到相册目录'
+    if (raw.indexOf('ok:record=on') === 0) return '录屏已开始'
+    if (raw.indexOf('ok:record=off') === 0) return '录屏已停止'
+    if (raw.indexOf('ok:swipe=') === 0) {
+      const dir = raw.slice(9)
+      const name = dir === 'up' ? '上滑' : dir === 'down' ? '下滑' : dir === 'left' ? '左滑' : dir === 'right' ? '右滑' : '滑动'
+      return name + '已发送'
+    }
+    if (raw === 'ok:loop=start') return '循环已启动'
+    if (raw === 'ok:loop=stop') return '循环已停止'
+    if (raw === 'ok:loop=status') return '循环状态已刷新'
+    if (raw === 'ok:music=play') return '已播放'
+    if (raw === 'ok:music=pause') return '已暂停'
+    if (raw === 'ok:music=woke') return '已在后台起播'
+    if (raw === 'ok:music=next') return '下一首'
+    if (raw === 'ok:music=prev') return '上一首'
+    if (raw === 'ok:music-state') return ''
+    if (raw === 'music:waking') return '正在叫起播放器…'
+    if (raw === 'error:music-no-target') return '手机端没绑定播放器'
+    if (raw === 'error:music-wake-failed') return '叫起失败 · 试试手动打开'
+    if (raw === 'error:bad-direction') return '循环方向无效'
+    if (raw === 'error:loop-already-running') return '循环已在运行'
+    if (raw === 'error:screen-off') return '手机息屏，先亮屏'
+    if (raw === 'error:locked') return '手机锁屏，先解锁'
+    if (raw === 'error:too-fast') return '操作太快，稍等'
+    if (raw.indexOf('error:swipe-failed') === 0) return '滑动失败'
+    if (raw.indexOf('screenshot:working') === 0) return '截屏中…'
+    if (raw.indexOf('record:working') === 0) return '录屏切换中…'
+    if (raw.indexOf('ok:') === 0) return raw.slice(3)
+    return raw
+  },
+
+  /** 手环宽度有限，长歌名/长歌手名直接截断，避免撑破卡片 */
+  clip(text, max) {
+    const s = String(text || '')
+    if (s.length <= max) return s
+    return s.slice(0, max - 1) + '…'
+  },
+
+  toast(message) {    try {
+      prompt.showToast({ message, duration: 1800 })
+    } catch (e) {
+      // 手环端 prompt 不可用时静默降级
+    }
+  },
+
+  // ---- 控制命令 ----
+  // 提示显示"操作后的值"而非增量：手环每 3 秒收一次状态推送，本地缓存够新；
+  // 步长/clamp 与手机端 executeVolume/executeBrightness 一致，ack 回来再用真值二次校准。
+  hintVolume(kind, delta) {
+    const key = kind === 'music' ? 'music' : 'ring'
+    const max = (kind === 'music' ? this.musicMax : this.ringMax) || 15
+    const label = kind === 'music' ? '媒体 ' : '铃声 '
+    if (typeof this[key] !== 'number' || this[key] < 0) return label + '调整中…'
+    // 乐观推进本地缓存：连点时每次都基于上次预估值，后续状态推送会校准回真值
+    const next = clamp(this[key] + delta, 0, max)
+    this[key] = next
+    return label + next
+  },
+  hintBrightness(delta) {
+    if (typeof this.brightness !== 'number' || this.brightness < 0) return '亮度 调整中…'
+    const next = clamp(this.brightness + delta * 30, 5, 255)
+    this.brightness = next
+    return '亮度 ' + next
+  },
+  cmdMediaUp() { this.send('volume_music_up', this.hintVolume('music', 1)) },
+  cmdMediaDown() { this.send('volume_music_down', this.hintVolume('music', -1)) },
+  cmdRingUp() { this.send('volume_ring_up', this.hintVolume('ring', 1)) },
+  cmdRingDown() { this.send('volume_ring_down', this.hintVolume('ring', -1)) },
+  cmdBrightnessUp() { this.send('brightness_up', this.hintBrightness(1)) },
+  cmdBrightnessDown() { this.send('brightness_down', this.hintBrightness(-1)) },
+  cmdAirplane() { this.send('toggle_airplane', '切换飞行模式…') },
+  cmdTorch() { this.send('toggle_torch', '切换手电…') },
+  cmdHotspot() { this.send('toggle_hotspot', '切换热点…') },
+  cmdWifi() { this.send('toggle_wifi', '切换 WiFi…') },
+  cmdData() { this.send('toggle_data', '切换数据…') },
+  cmdScreen() {
+    const hint = this.screenKnown ? (this.screenOn ? '锁屏…' : '亮屏…') : '切换屏幕…'
+    this.send('screen', hint)
+  },
+  cmdScreenshot() { this.send('screenshot', '截屏…') },
+  cmdRecord() {
+    if (this.recording) this.send('record_stop', '停止录屏…')
+    else this.send('record_start', '开始录屏…')
+  },
+  stopRecord() {
+    if (this.recording) this.send('record_stop', '停止录屏…')
+  },
+  cmdGesture() {
+    this.gestureMode = !this.gestureMode
+    this.gestureSettings = false
+    this.padFeedback = '在屏幕上滑动'
+    this.padTouchX = null
+    this.padTouchY = null
+    if (this.gestureMode) {
+      this.conn.send('cmd', { action: 'loop_status' }).catch(() => {})
+      this.requestLoopStatus(1200)
+    }
+    const hint = this.gestureMode ? '手势滑动已打开' : '手势滑动已关闭'
+    this.lastResult = hint
+    this.toast(hint)
+  },
+  openGestureSettings() {
+    if (!this.gestureMode) return
+    this.gestureSettings = true
+    this.conn.send('cmd', { action: 'loop_status' }).catch(() => {})
+    this.requestLoopStatus(1200)
+  },
+  closeGestureSettings() {
+    this.gestureSettings = false
+  },
+  closeGesture() {
+    this.gestureMode = false
+    this.gestureSettings = false
+    this.lastResult = this.loopRunning ? '已返回，循环继续' : '手势滑动已关闭'
+    this.toast(this.lastResult)
+  },
+  setLoopUp() { this.loopDir = 'up' },
+  setLoopDown() { this.loopDir = 'down' },
+  setLoopLeft() { this.loopDir = 'left' },
+  setLoopRight() { this.loopDir = 'right' },
+  loopMinDown() {
+    this.loopMinSec = Math.max(1, this.loopMinSec - 1)
+    if (this.loopMaxSec <= this.loopMinSec) this.loopMaxSec = Math.min(60, this.loopMinSec + 1)
+  },
+  loopMinUp() {
+    this.loopMinSec = Math.min(59, this.loopMinSec + 1)
+    if (this.loopMaxSec <= this.loopMinSec) this.loopMaxSec = Math.min(60, this.loopMinSec + 1)
+  },
+  loopMaxDown() {
+    this.loopMaxSec = Math.max(2, this.loopMaxSec - 1)
+    if (this.loopMinSec >= this.loopMaxSec) this.loopMinSec = Math.max(1, this.loopMaxSec - 1)
+  },
+  loopMaxUp() {
+    this.loopMaxSec = Math.min(60, this.loopMaxSec + 1)
+  },
+  loopCountDown() {
+    const i = LOOP_COUNTS.indexOf(this.loopCount)
+    this.loopCount = LOOP_COUNTS[i > 0 ? i - 1 : 0]
+  },
+  loopCountUp() {
+    const i = LOOP_COUNTS.indexOf(this.loopCount)
+    this.loopCount = LOOP_COUNTS[i >= 0 && i < LOOP_COUNTS.length - 1 ? i + 1 : LOOP_COUNTS.length - 1]
+  },
+  loopStart() {
+    this.send('loop_start', '启动循环…', {
+      dir: this.loopDir,
+      minSec: this.loopMinSec,
+      maxSec: this.loopMaxSec,
+      count: this.loopCount
+    })
+  },
+  loopStop() {
+    this.send('loop_stop', '停止循环…')
+  },
+  requestLoopStatus(delay) {
+    this.clearLoopSyncTimer()
+    this.loopSyncTimer = setTimeout(() => {
+      this.loopSyncTimer = null
+      this.conn.send('cmd', { action: 'loop_status' }).catch(() => {})
+    }, delay)
+  },
+  clearLoopSyncTimer() {
+    if (this.loopSyncTimer) {
+      clearTimeout(this.loopSyncTimer)
+      this.loopSyncTimer = null
+    }
+  },
+  startLoopTicker() {
+    if (this.loopTicker) return
+    this.loopTicker = setInterval(() => {
+      if (this.loopRunning) this.loopElapsedSec += 1
+    }, 1000)
+  },
+  stopLoopTicker() {
+    if (this.loopTicker) {
+      clearInterval(this.loopTicker)
+      this.loopTicker = null
+    }
+  },
+  onPageTouchStart(event) {
+    if (!this.gestureMode || this.gestureSettings) return
+    // 点击模式下整页不响应滑动，只有十字键生效；校准例外
+    if (this.opMode === 'click' && !this.calibrating) return
+    this.onPadStart(event)
+  },
+  onPageTouchMove(event) {
+    if (!this.gestureMode || this.gestureSettings) return
+    if (this.opMode === 'click' && !this.calibrating) return
+    this.onPadMove(event)
+  },
+  onPageTouchEnd(event) {
+    if (!this.gestureMode || this.gestureSettings) return
+    if (this.opMode === 'click' && !this.calibrating) return
+    this.onPadEnd(event)
+  },
+  onPadStart(event) {
+    const t = (event.touches && event.touches.length) ? event.touches[0] : null
+    if (!t) return
+    this.padTouchX = t.clientX
+    this.padTouchY = t.clientY
+    this.padTouchAt = new Date().getTime()
+    // 单独的移动起始时刻：按住停顿不算进滑动速度，否则手机上会变成慢动作
+    this.padMoveAt = 0
+    this.padFeedback = this.calibrating ? '划到右下角' : '松手执行'
+  },
+  onPadMove(event) {
+    if (!this.padMoveAt && this.padTouchAt) this.padMoveAt = new Date().getTime()
+    if (event && event.stopPropagation) event.stopPropagation()
+  },
+  onPadEnd(event) {
+    if (this.padTouchX === null || this.padTouchY === null) return
+    const t = (event.changedTouches && event.changedTouches.length)
+      ? event.changedTouches[0]
+      : ((event.touches && event.touches.length) ? event.touches[0] : null)
+    if (!t) {
+      this.padTouchX = null
+      this.padTouchY = null
+      return
+    }
+    const dx = t.clientX - this.padTouchX
+    const dy = t.clientY - this.padTouchY
+    const startX = this.padTouchX
+    const startY = this.padTouchY
+    const endAt = new Date().getTime()
+    const moveFrom = this.padMoveAt || this.padTouchAt
+    // 校准：手指从左上角划到右下角，终点坐标就是可触摸区的宽高
+    if (this.calibrating) {
+      const w = Math.round(clamp(t.clientX, 60, 900))
+      const h = Math.round(clamp(t.clientY, 60, 900))
+      this.padW = w
+      this.padTouchH = h
+      this.calibrating = false
+      this.padTouchX = null
+      this.padTouchY = null
+      this.padTouchAt = 0
+      this.padMoveAt = 0
+      this.padFeedback = '已校准 ' + w + '×' + h
+      this.toast('校准 ' + w + '×' + h)
+      this.send('calib', '校准已上报', { padW: w, padTouchH: h })
+      return
+    }
+    this.padTouchX = null
+    this.padTouchY = null
+    this.padTouchAt = 0
+    this.padMoveAt = 0
+    // 小位移当成误触，避免手环上轻点也变成一次滑动
+    if (Math.abs(dx) < 24 && Math.abs(dy) < 24) {
+      this.padFeedback = '滑动距离太短'
+      return
+    }
+    // 位置、距离、速度全部按手环实际可触摸区域 1:1 换算成比例，手机端不再二次压缩。
+    // “手环底部中间上滑” = “手机屏幕底部中间上滑”，能触发手机自己的 Home 手势。
+    const horizontal = Math.abs(dx) > Math.abs(dy)
+    // 用当前生效的可触摸区尺寸归一化，换手环后改一次配置即可
+    const padW = this.padW || PAD_W
+    const padH = this.padTouchH || PAD_TOUCH_H
+    const geo = {
+      sx: clamp(startX / padW, 0, 1),
+      sy: clamp(startY / padH, 0, 1),
+      len: clamp(
+        horizontal ? Math.abs(dx) / padW : Math.abs(dy) / padH,
+        0.03,
+        1
+      ),
+      // 从“第一次移动”算到“松手”，按住不动的等待时间不计入
+      dur: Math.round(clamp(endAt - moveFrom, 60, 2000))
+    }
+    if (horizontal) {
+      if (dx > 0) this.swipeGesture('right', '右滑', geo)
+      else this.swipeGesture('left', '左滑', geo)
+    } else {
+      if (dy > 0) this.swipeGesture('down', '下滑', geo)
+      else this.swipeGesture('up', '上滑', geo)
+    }
+  },
+  swipeGesture(dir, label, geo) {
+    const now = new Date().getTime()
+    // 手环触摸很容易连点；整页滑动 350ms 内只认一次，方向键点按放宽到 120ms
+    const gate = this.opMode === 'click' ? 120 : 350
+    if (now - this.lastSwipeAt < gate) return
+    this.lastSwipeAt = now
+    this.padFeedback = label
+    // 按钮触发（无 geo）保持老协议 {dir}；触摸手势带坐标参数。
+    const extra = { dir: dir }
+    if (geo) {
+      extra.sx = geo.sx
+      extra.sy = geo.sy
+      extra.len = geo.len
+      extra.dur = geo.dur
+    }
+    this.send('swipe', label + '…', extra)
+  },
+  cmdSwipeUp() { this.swipeGesture('up', '上滑') },
+  cmdSwipeDown() { this.swipeGesture('down', '下滑') },
+  cmdSwipeLeft() { this.swipeGesture('left', '左滑') },
+  cmdSwipeRight() { this.swipeGesture('right', '右滑') },
+  // 点击模式：方向键发固定比例坐标，位置/距离与手机分辨率无关
+  tapDir(dir) {
+    const geo = FIXED_GEO[dir]
+    if (!geo) return
+    const label = dir === 'up' ? '上滑' : dir === 'down' ? '下滑' : dir === 'left' ? '左滑' : '右滑'
+    this.swipeGesture(dir, label, geo)
+  },
+  tapUp() { this.tapDir('up') },
+  tapDown() { this.tapDir('down') },
+  tapLeft() { this.tapDir('left') },
+  tapRight() { this.tapDir('right') },
+  startCalib() {
+    this.gestureSettings = false
+    this.calibrating = true
+    this.padFeedback = '从左上划到右下'
+    this.toast('从左上角划到右下角')
+  },
+  openApps() {
+    router.push({ uri: 'pages/apps' })
+  },
+  openCall() {
+    router.push({ uri: 'pages/phone' })
+  },
+
+  send(action, hint, extra) {
+    this.lastResult = hint || '已发送'
+    this.toast(hint || '已发送')
+    this.clearCmdTimer()
+    this.pendingAction = action
+    // 命令发出去不等于手机收到；15 秒没有最终 ack 就明确提示，避免“点了没反应”
+    this.cmdTimer = setTimeout(() => {
+      if (this.pendingAction === action) {
+        this.lastResult = '手机无响应'
+        this.status = 'close'
+        this.toast('手机无响应')
+      }
+    }, 15000)
+    const body = { action: action }
+    if (extra) {
+      if (typeof extra.dir === 'string') body.dir = extra.dir
+      if (typeof extra.sx === 'number') body.sx = extra.sx
+      if (typeof extra.sy === 'number') body.sy = extra.sy
+      if (typeof extra.len === 'number') body.len = extra.len
+      if (typeof extra.dur === 'number') body.dur = extra.dur
+      if (typeof extra.minSec === 'number') body.minSec = extra.minSec
+      if (typeof extra.maxSec === 'number') body.maxSec = extra.maxSec
+      if (typeof extra.count === 'number') body.count = extra.count
+      if (typeof extra.padW === 'number') body.padW = extra.padW
+      if (typeof extra.padTouchH === 'number') body.padTouchH = extra.padTouchH
+    }
+    this.conn.send('cmd', body).then(() => {}).catch(() => {
+      this.clearCmdTimer()
+      this.pendingAction = ''
+      this.status = 'no-bridge'
+      this.lastResult = '发送失败 · 手环未连接'
+      this.toast('发送失败')
+    })
+    // 手环侧操作后，晚 5 秒再拉一次配置：不用等页面 30 秒轮询
+    this.scheduleConfigPull()
+  },
+
+  scheduleConfigPull() {
+    this.clearConfigTimer()
+    this.configTimer = setTimeout(() => {
+      this.configTimer = null
+      this.conn.send('cmd', { action: 'get_config' }).catch(() => {})
+    }, 5000)
+  },
+
+  clearConfigTimer() {
+    if (this.configTimer) {
+      clearTimeout(this.configTimer)
+      this.configTimer = null
+    }
+  },
+
+  clearCmdTimer() {
+    if (this.cmdTimer) {
+      clearTimeout(this.cmdTimer)
+      this.cmdTimer = null
+    }
+  },
+
+  // ---- 状态与颜色 ----
+  computed: {
+    btnWidth() {
+      if (this.cfgColumns >= 2) return '47%'
+      return '96%'
+    },
+    tileWidth() {
+      return this.cfgColumns >= 2 ? '48%' : '100%'
+    },
+    linkText() {
+      if (this.status === 'ready') return '已连接'
+      if (this.status === 'no-bridge') return '未连接'
+      if (this.status === 'checking') return '连接中'
+      if (this.status === 'open') return '连接中'
+      if (this.status === 'error') return '链路错误'
+      if (this.status === 'close') return '已断开'
+      return '初始化'
+    },
+    linkColor() {
+      return this.status === 'ready' ? '#9FF0E2' : '#F2C078'
+    },
+    linkBg() {
+      return this.status === 'ready' ? 'rgba(127,224,208,0.14)' : 'rgba(242,192,120,0.14)'
+    },
+    linkBorder() {
+      return this.status === 'ready' ? 'rgba(127,224,208,0.45)' : 'rgba(242,192,120,0.40)'
+    },
+    showBattery() { return this.cfgStatus.indexOf('battery') >= 0 },
+    showMusic() { return this.cfgStatus.indexOf('music') >= 0 },
+    showRing() { return this.cfgStatus.indexOf('ring') >= 0 },
+    showBrightness() { return this.cfgStatus.indexOf('brightness') >= 0 },
+    showWifiStatus() { return this.cfgStatus.indexOf('wifi') >= 0 },
+    showScreenStatus() { return this.cfgStatus.indexOf('screen') >= 0 },
+    showCellular() { return this.cfgStatus.indexOf('cellular') >= 0 },
+    showMediaDown() { return this.cfgButtons.indexOf('media_down') >= 0 },
+    showMediaUp() { return this.cfgButtons.indexOf('media_up') >= 0 },
+    showRingDown() { return this.cfgButtons.indexOf('ring_down') >= 0 },
+    showRingUp() { return this.cfgButtons.indexOf('ring_up') >= 0 },
+    showBrightDown() { return this.cfgButtons.indexOf('bright_down') >= 0 },
+    showBrightUp() { return this.cfgButtons.indexOf('bright_up') >= 0 },
+    showAirplane() { return this.cfgButtons.indexOf('airplane') >= 0 },
+    showTorch() { return this.cfgButtons.indexOf('torch') >= 0 },
+    showHotspot() { return this.cfgButtons.indexOf('hotspot') >= 0 },
+    showWifi() { return this.cfgButtons.indexOf('wifi') >= 0 },
+    showData() { return this.cfgButtons.indexOf('data') >= 0 },
+    showScreen() { return this.cfgButtons.indexOf('screen') >= 0 },
+    showScreenshot() { return this.cfgButtons.indexOf('screenshot') >= 0 },
+    showRecord() { return this.cfgButtons.indexOf('record') >= 0 },
+    showGesture() { return this.cfgButtons.indexOf('gesture') >= 0 },
+    showApps() { return this.cfgButtons.indexOf('apps') >= 0 },
+    showCall() { return this.callOn },
+    showCrossPad() { return this.gestureMode && !this.gestureSettings },
+    showLoopSettings() { return this.gestureMode && this.gestureSettings },
+    loopDirUpColor() { return this.loopDir === 'up' ? 'rgba(127,224,208,0.32)' : 'rgba(255,255,255,0.06)' },
+    loopDirDownColor() { return this.loopDir === 'down' ? 'rgba(127,224,208,0.32)' : 'rgba(255,255,255,0.06)' },
+    loopDirLeftColor() { return this.loopDir === 'left' ? 'rgba(127,224,208,0.32)' : 'rgba(255,255,255,0.06)' },
+    loopDirRightColor() { return this.loopDir === 'right' ? 'rgba(127,224,208,0.32)' : 'rgba(255,255,255,0.06)' },
+    loopCountText() { return this.loopCount > 0 ? this.loopCount + ' 次' : '无限' },
+    loopStateText() {
+      if (this.loopRunning) {
+        return '运行中 · ' + this.loopSent + ' 次 · ' + this.loopElapsedSec + 's'
+      }
+      if (this.loopError) {
+        if (this.loopError === 'error:screen-off') return '已停止 · 手机息屏'
+        if (this.loopError === 'error:locked') return '已停止 · 手机锁屏'
+        if (this.loopError === 'error:too-fast') return '已停止 · 触发过快'
+        return '已停止 · ' + this.loopError.replace('error:', '')
+      }
+      if (this.loopDone) return '已完成 ' + this.loopSent + ' 次 · ' + this.loopElapsedSec + 's'
+      return '未运行'
+    },
+    airplaneColor() { return this.airplane ? 'rgba(226,75,74,0.30)' : 'rgba(255,255,255,0.06)' },
+    torchColor() { return this.torch ? 'rgba(250,199,117,0.45)' : 'rgba(255,255,255,0.06)' },
+    hotspotColor() { return this.hotspot ? 'rgba(151,196,89,0.30)' : 'rgba(255,255,255,0.06)' },
+    wifiColor() { return this.wifiOn ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
+    dataColor() { return this.dataOn ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
+    recordColor() { return this.recording ? 'rgba(226,75,74,0.30)' : 'rgba(255,255,255,0.06)' },
+    recordTimeText() {
+      const total = Math.max(0, this.recordSeconds || 0)
+      const m = Math.floor(total / 60)
+      const s = total % 60
+      return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s
+    },
+    batteryWidth() {
+      if (this.batteryPercent < 0) return '0%'
+      return this.batteryPercent + '%'
+    },
+    batteryColor() {
+      if (this.batteryPercent < 0) return '#5f5e5a'
+      if (this.batteryPercent <= 20) return '#e24b4a'
+      if (this.batteryPercent <= 50) return '#ef9f27'
+      return '#97c459'
+    },
+    batteryText() {
+      if (this.batteryPercent < 0) return '--'
+      return this.batteryPercent + '%' + (this.batteryCharging ? ' ⚡' : '')
+    },
+    musicWidth() {
+      if (this.music < 0 || this.musicMax <= 0) return '0%'
+      return Math.round(this.music * 100 / this.musicMax) + '%'
+    },
+    musicText() {
+      if (this.music < 0 || this.musicMax <= 0) return '--'
+      return Math.round(this.music * 100 / this.musicMax) + '%'
+    },
+    // ---- 音乐卡片 ----
+    musicStateText() {
+      if (!this.musicGranted) return '待授权'
+      if (this.musicActive) return this.musicPlaying ? '播放中' : '已暂停'
+      if (this.musicTarget) return '未在跑'
+      return '空闲'
+    },
+    musicAppName() {
+      if (this.musicActive && this.musicApp) return this.musicApp
+      if (this.musicTarget) return this.musicTarget
+      return ''
+    },
+    musicTitleText() {
+      if (this.musicActive) return this.clip(this.musicTitle || '未知曲目', 16)
+      if (this.musicTarget) return '点播放叫它起来'
+      return '没有应用在播放'
+    },
+    musicArtistText() {
+      if (!this.musicActive) return ''
+      return this.clip(this.musicArtist, 18)
+    },
+    ringWidth() {
+      if (this.ring < 0 || this.ringMax <= 0) return '0%'
+      return Math.round(this.ring * 100 / this.ringMax) + '%'
+    },
+    ringText() {
+      if (this.ring < 0 || this.ringMax <= 0) return '--'
+      const percent = Math.round(this.ring * 100 / this.ringMax) + '%'
+      if (this.ringMode === 'silent') return percent + ' 静音'
+      if (this.ringMode === 'vibrate') return percent + ' 振动'
+      return percent
+    },
+    brightnessWidth() {
+      if (this.brightness < 0 || this.brightnessMax <= 0) return '0%'
+      return Math.round(this.brightness * 100 / this.brightnessMax) + '%'
+    },
+    brightnessText() {
+      if (this.brightness < 0) return '--'
+      return Math.round(this.brightness * 100 / this.brightnessMax) + '%' + (this.brightnessAuto ? ' 自动' : '')
+    },
+    wifiText() {
+      if (!this.wifiOn) return '已关闭'
+      if (!this.wifiConnected) return '未连接'
+      const signal = this.wifiSignal < 0 ? '' : ' ' + this.wifiSignal + '/4'
+      let ssid = this.wifiSsid
+      if (ssid === 'no-permission') ssid = '需定位权限'
+      if (!ssid || ssid === 'unknown') ssid = '已连接'
+      return ssid + signal
+    },
+    screenText() {
+      if (!this.screenKnown) return ''
+      return this.screenOn ? '亮屏' : '息屏'
+    },
+    dataStateText() {
+      return this.dataOn ? '数据开' : '数据关'
+    },
+    sim1() {
+      const s = this.sims[0]
+      if (!s) return ''
+      const carrier = (s.carrier || '').slice(0, 4)
+      const lv = (typeof s.level === 'number' && s.level >= 0) ? (s.level + '/4') : '--'
+      const dbm = (typeof s.dbm === 'number' && s.dbm > -200) ? ' · ' + s.dbm + 'dBm' : ''
+      return '卡' + (s.slot || 1) + ' ' + carrier + ' · ' + lv + dbm
+    },
+    sim2() {
+      const s = this.sims[1]
+      if (!s) return ''
+      const carrier = (s.carrier || '').slice(0, 4)
+      const lv = (typeof s.level === 'number' && s.level >= 0) ? (s.level + '/4') : '--'
+      const dbm = (typeof s.dbm === 'number' && s.dbm > -200) ? ' · ' + s.dbm + 'dBm' : ''
+      return '卡' + (s.slot || 2) + ' ' + carrier + ' · ' + lv + dbm
+    },
+    simEmpty() {
+      if (this.cellError === 'no-permission') return '需电话权限'
+      return '无 SIM 卡'
+    },
+    statusText() {
+      if (this.lastResult) return this.lastResult
+      const map = {
+        open: 'link open',
+        close: '手机无响应',
+        error: 'link error',
+        ready: 'ready',
+        checking: '连接中…',
+        'no-bridge': 'no bridge app',
+        init: 'init'
+      }
+      return map[this.status] || this.status
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #05070c;
+  padding: 6px;
+}
+
+.inner {
+  flex-direction: column;
+}
+
+.recwrap {
+  width: 100%;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.recpill {
+  width: 82%;
+  height: 32px;
+  flex-direction: row;
+  align-items: center;
+  padding: 0 10px;
+  background-color: rgba(8, 11, 16, 0.96);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+}
+
+.recdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #e24b4a;
+  margin-right: 6px;
+}
+
+.rectitle {
+  font-size: 11px;
+  color: #f2b8b6;
+}
+
+.rectime {
+  flex: 1;
+  font-size: 14px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+.recstop {
+  font-size: 10px;
+  color: #ffb37a;
+  padding-left: 6px;
+}
+
+.topbar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin-bottom: 6px;
+}
+
+.brandbox {
+  flex-direction: column;
+  justify-content: center;
+}
+
+.brand {
+  font-size: 17px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.brandrow {
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+/* 品牌行只有标题 + 屏幕状态，不再挂个人设置入口 */
+
+.brandscreen {
+  font-size: 10px;
+  color: #7f97a6;
+  margin-left: 3px;
+  margin-bottom: 2px;
+}
+
+.brand-sub {
+  font-size: 8px;
+  color: #6e8492;
+}
+
+.linkpill {
+  border-width: 1px;
+  border-radius: 10px;
+  padding: 3px 8px;
+}
+
+.linktext {
+  font-size: 11px;
+}
+
+.mcard {
+  width: 100%;
+  margin-top: 5px;
+  margin-bottom: 0;
+  padding: 4px 6px 5px 6px;
+  flex-direction: column;
+  background-color: rgba(127, 224, 208, 0.07);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.24);
+  border-radius: 10px;
+}
+
+.mhead {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+}
+
+.mlabel {
+  font-size: 10px;
+  color: #8fb3ad;
+}
+
+.mapp {
+  flex: 1;
+  font-size: 10px;
+  color: #7fe0d0;
+}
+
+.mstate {
+  font-size: 10px;
+  color: #9fe1cb;
+}
+
+.mtitle {
+  width: 100%;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #f3f8fb;
+  font-weight: bold;
+}
+
+.martist {
+  width: 100%;
+  font-size: 9px;
+  color: #7f94a3;
+}
+
+.mrow {
+  width: 100%;
+  margin-top: 6px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.mbtn {
+  width: 27%;
+  padding: 6px 0;
+  font-size: 12px;
+  color: #e8f2f7;
+  text-align: center;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+}
+
+.mbtn.main {
+  width: 32%;
+  color: #07151a;
+  background-color: #7fe0d0;
+  border-color: rgba(127, 224, 208, 0.7);
+}
+
+.tiles {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.tile {
+  height: 58px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  margin-bottom: 5px;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.celltile {
+  width: 100%;
+  height: 68px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  margin-bottom: 5px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.simline {
+  font-size: 11px;
+  color: #d6e4ec;
+  padding: 0 7px;
+  margin-top: 2px;
+}
+
+.trow {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 7px 0 7px;
+}
+
+.tlabel {
+  font-size: 12px;
+  color: #7f94a3;
+}
+
+.tvalue {
+  font-size: 15px;
+  color: #f3f8fb;
+  font-weight: bold;
+  margin-top: 1px;
+}
+
+.tvalue.small {
+  font-size: 13px;
+  font-weight: normal;
+  color: #d6e4ec;
+}
+
+.bar {
+  height: 8px;
+  margin: 3px 7px 5px 7px;
+  background-color: rgba(255, 255, 255, 0.10);
+  border-radius: 4px;
+}
+
+.fill {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.gpad {
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 0 6px 0;
+  flex-direction: column;
+  background-color: rgba(255, 255, 255, 0.04);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.22);
+  border-radius: 12px;
+}
+
+.ghead {
+  width: 100%;
+  height: 28px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 8px;
+}
+
+.gtitle {
+  font-size: 12px;
+  color: #9fe1cb;
+}
+
+.gclose {
+  font-size: 11px;
+  color: #8ab4ff;
+  padding: 5px 6px;
+}
+
+.gactions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.gcol {
+  width: 100%;
+  flex-direction: column;
+}
+
+.gswipe {
+  width: 96%;
+  height: 150px;
+  margin: 2px 2% 0 2%;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background-color: rgba(127, 224, 208, 0.06);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.26);
+  border-radius: 12px;
+}
+
+.gcross {
+  width: 96%;
+  margin: 2px 2% 0 2%;
+  padding: 6px 0;
+  flex-direction: column;
+  align-items: center;
+  background-color: rgba(127, 224, 208, 0.06);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.26);
+  border-radius: 12px;
+}
+
+.grow {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+
+.gkey {
+  width: 46px;
+  height: 42px;
+  margin: 3px;
+  font-size: 20px;
+  color: #e8f2f7;
+  text-align: center;
+  background-color: rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+}
+
+.gcdir {
+  width: 46px;
+  height: 42px;
+  margin: 3px;
+  font-size: 11px;
+  color: #7fe0d0;
+  text-align: center;
+}
+
+.gscalib {
+  width: 100%;
+  height: 30px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8ab4ff;
+  text-align: center;
+}
+
+.gbig {
+  width: 96%;
+  font-size: 20px;
+  color: #e8f2f7;
+  text-align: center;
+}
+
+.gsub {
+  margin-top: 4px;
+  font-size: 9px;
+  color: #7f94a3;
+  text-align: center;
+}
+
+.gsub2 {
+  margin-top: 2px;
+  font-size: 8px;
+  color: #5f7280;
+  text-align: center;
+}
+
+.glstatus {
+  height: 24px;
+  margin: 2px 6px 0 6px;
+  padding: 0 6px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  background-color: rgba(151, 196, 89, 0.14);
+  border-width: 1px;
+  border-color: rgba(151, 196, 89, 0.28);
+  border-radius: 8px;
+}
+
+.glrun {
+  font-size: 10px;
+  color: #cfe8a8;
+  flex: 1;
+}
+
+.glstop {
+  font-size: 10px;
+  color: #f2a07e;
+  padding: 0 2px;
+}
+
+.grow {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+}
+
+.gkey {
+  width: 28%;
+  height: 42px;
+  margin: 2px 1%;
+  padding: 8px 0;
+  font-size: 22px;
+  color: #e8f2f7;
+  text-align: center;
+  background-color: rgba(127, 224, 208, 0.12);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.28);
+  border-radius: 10px;
+}
+
+.gcenter {
+  font-size: 12px;
+  color: #9fe1cb;
+  padding: 14px 0;
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.gspace {
+  width: 28%;
+  height: 42px;
+  margin: 2px 1%;
+}
+
+.ghint {
+  margin-top: 1px;
+  font-size: 10px;
+  color: #7f94a3;
+  text-align: center;
+}
+
+.gsrow {
+  height: 30px;
+  margin: 2px 6px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.gslabel {
+  width: 18%;
+  font-size: 11px;
+  color: #7f94a3;
+}
+
+.gsval {
+  width: 30%;
+  font-size: 12px;
+  color: #e8f2f7;
+  text-align: center;
+}
+
+.gsdir {
+  width: 18%;
+  height: 26px;
+  margin: 0 1%;
+  padding: 4px 0;
+  font-size: 16px;
+  color: #e8f2f7;
+  text-align: center;
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.24);
+  border-radius: 8px;
+}
+
+.gsbtn {
+  width: 16%;
+  height: 26px;
+  margin: 0 1%;
+  padding: 5px 0;
+  font-size: 14px;
+  color: #e8f2f7;
+  text-align: center;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+}
+
+.gsnote {
+  margin: 3px 8px 2px 8px;
+  font-size: 9px;
+  color: #7f94a3;
+}
+
+.gsactions {
+  margin: 3px 6px 0 6px;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.gsstart {
+  width: 56%;
+  padding: 7px 0;
+  font-size: 13px;
+  color: #eaf7f0;
+  text-align: center;
+  background-color: rgba(151, 196, 89, 0.30);
+  border-width: 1px;
+  border-color: rgba(151, 196, 89, 0.50);
+  border-radius: 9px;
+}
+
+.gsstop {
+  width: 40%;
+  padding: 7px 0;
+  font-size: 13px;
+  color: #ffe8df;
+  text-align: center;
+  background-color: rgba(226, 75, 74, 0.24);
+  border-width: 1px;
+  border-color: rgba(226, 75, 74, 0.45);
+  border-radius: 9px;
+}
+
+.gsstate {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #9fe1cb;
+  text-align: center;
+}
+
+.btn {
+  font-size: 15px;
+  color: #e8f2f7;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 10px 0;
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+.footer {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  height: 18px;
+  margin-top: 2px;
+}
+
+.status {
+  font-size: 11px;
+  color: #7fe0d0;
+  flex: 1;
+}
+
+.refresh {
+  font-size: 11px;
+  color: #8ab4ff;
+  padding: 0 3px;
+}
+
+</style>

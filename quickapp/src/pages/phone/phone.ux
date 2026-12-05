@@ -1,0 +1,498 @@
+<template>
+  <div class="page">
+    <div class="header">
+      <text class="back" onclick="goBack">‹ 返回</text>
+      <text class="title">{{ titleText }}</text>
+      <text class="badge" if="{{ simBadge }}">{{ simBadge }}</text>
+    </div>
+
+    <!-- ① 双卡：先选卡 -->
+    <list class="list" if="{{ step === 'sim' }}">
+      <list-item type="sim" class="item" for="{{ s in sims }}" onclick="pickSim(s)">
+        <div class="row">
+          <text class="ic">卡{{ s.slot + 1 }}</text>
+          <div class="col">
+            <text class="name">{{ s.name }}</text>
+            <text class="note">{{ s.carrier }}{{ s.def ? ' · 默认' : '' }}</text>
+          </div>
+          <text class="arrow">›</text>
+        </div>
+      </list-item>
+      <list-item type="tip">
+        <text class="tip">点一张卡拨号和发短信都走它；想固定去手机端设</text>
+      </list-item>
+    </list>
+
+    <!-- ② 联系人 -->
+    <list class="list" if="{{ step === 'contact' }}">
+      <list-item type="c" class="item" for="{{ c in contactRows }}" onclick="pickContact(c)">
+        <div class="row">
+          <div class="col">
+            <text class="name">{{ c.name }}</text>
+            <text class="note">{{ c.number }}</text>
+          </div>
+          <text class="arrow">›</text>
+        </div>
+      </list-item>
+      <list-item type="empty" if="{{ loaded && !contactRows.length }}">
+        <text class="empty">手机端还没有配联系人</text>
+      </list-item>
+      <list-item type="tip" if="{{ !loaded }}">
+        <text class="tip">读取通讯配置中…</text>
+      </list-item>
+    </list>
+
+    <!-- ③ 选动作 -->
+    <div class="panel" if="{{ step === 'action' }}">
+      <text class="pname">{{ sel.name }}</text>
+      <text class="pnum">{{ sel.number }}</text>
+      <div class="pbtns">
+        <text class="pbtn" onclick="doCall">通话</text>
+        <text class="pbtn alt" onclick="toPhrase">短信</text>
+      </div>
+      <text class="ptip" if="{{ !callOk }}">手机未开通话权限</text>
+      <text class="ptip" if="{{ callOk && !smsOk }}">手机未开短信权限</text>
+      <text class="pcancel" onclick="backToContacts">取消</text>
+    </div>
+
+    <!-- ④ 选短语 -->
+    <list class="list" if="{{ step === 'phrase' }}">
+      <list-item type="head">
+        <text class="tip">发给 {{ sel.name }} · 点一下直接发出</text>
+      </list-item>
+      <list-item type="p" class="item" for="{{ p in phrases }}" onclick="sendPhrase(p)">
+        <div class="row">
+          <text class="ptext">{{ p }}</text>
+          <text class="arrow">›</text>
+        </div>
+      </list-item>
+      <list-item type="tip">
+        <text class="tip" onclick="backToContacts">‹ 换个联系人</text>
+      </list-item>
+    </list>
+
+    <text class="status">{{ statusText }}</text>
+  </div>
+</template>
+
+<script>
+import Interconn from '../../utils/interconn'
+import router from '@system.router'
+import prompt from '@system.prompt'
+
+// 手环通讯页：选卡 → 选人 → 通话或短信 → 短语。
+// 所有真实动作都在手机上做（TelecomManager 拨号 / SmsManager 发短信），
+// 手环只负责把"给谁、用哪张卡、说什么"发过去，等 ack 回执。
+export default {
+  private: {
+    step: 'loading',
+    loaded: false,
+    entered: false,
+    sims: [],
+    simMode: 'ask',
+    simSub: -1,
+    selectedSubId: -1,
+    contacts: [],
+    contactRows: [],
+    phrases: [],
+    sel: null,
+    callOk: false,
+    smsOk: false,
+    contactsOk: false,
+    statusText: '读取中…',
+    linkTimer: null
+  },
+
+  onInit() {
+    this.conn = new Interconn()
+    this.conn.addListener('callcfg', (msg) => this.onCfg(msg))
+    this.conn.addListener('ack', (msg) => this.onAck(msg))
+  },
+
+  onShow() {
+    // 与首页/应用页共用全局单例，本页可见期间把分发器挂到自己这边
+    this.conn.rebindDispatcher()
+    this.statusText = '读取中…'
+    this.clearLinkTimer()
+    this.linkTimer = setTimeout(() => {
+      if (!this.loaded) this.statusText = '未连接手机'
+    }, 4000)
+    this.conn.send('cmd', { action: 'ping' }).catch(() => {
+      this.statusText = '未连接手机'
+    })
+    this.conn.send('cmd', { action: 'get_callcfg' }).catch(() => {
+      this.statusText = '未连接手机'
+    })
+  },
+
+  onDestroy() {
+    this.clearLinkTimer()
+    this.conn.removeAll()
+  },
+
+  clearLinkTimer() {
+    if (this.linkTimer) {
+      clearTimeout(this.linkTimer)
+      this.linkTimer = null
+    }
+  },
+
+  onCfg(msg) {
+    this.sims = (msg.sims || []).map((s) => ({
+      subId: typeof s.subId === 'number' ? s.subId : -1,
+      slot: typeof s.slot === 'number' ? s.slot : 0,
+      name: String(s.name || ('卡' + ((s.slot || 0) + 1))),
+      carrier: String(s.carrier || ''),
+      def: !!s.def
+    }))
+    this.simMode = String(msg.simMode || 'ask')
+    this.simSub = typeof msg.simSub === 'number' ? msg.simSub : -1
+    this.contacts = (msg.contacts || []).map((c, i) => ({
+      idx: i,
+      name: String(c.name || c.number || ''),
+      number: String(c.number || '')
+    }))
+    this.contactRows = this.contacts
+    this.phrases = (msg.phrases || []).map((p) => String(p))
+    const g = msg.granted || {}
+    this.callOk = !!g.call
+    this.smsOk = !!g.sms
+    this.contactsOk = !!g.contacts
+    this.loaded = true
+    this.clearLinkTimer()
+    this.statusText = this.statusForReady()
+    if (!this.entered) {
+      this.entered = true
+      if (this.sims.length >= 2 && this.simMode === 'ask') {
+        this.step = 'sim'
+      } else {
+        this.selectedSubId = this.defaultSub()
+        this.step = 'contact'
+      }
+    }
+  },
+
+  /** 单卡直接用；双卡固定模式用手机端选的那张；其余交给系统默认卡 */
+  defaultSub() {
+    if (this.sims.length === 1) return this.sims[0].subId
+    if (this.simMode === 'fixed' && this.simSub > 0) {
+      const hit = this.sims.filter((s) => s.subId === this.simSub)[0]
+      if (hit) return hit.subId
+    }
+    return -1
+  },
+
+  statusForReady() {
+    if (!this.callOk && !this.smsOk) return '手机未授权通话与短信'
+    if (!this.callOk) return '通话未授权 · 短信可用'
+    if (!this.smsOk) return '短信未授权 · 通话可用'
+    return '已就绪'
+  },
+
+  onAck(msg) {
+    const raw = msg && msg.msg ? String(msg.msg) : ''
+    if (!raw) return
+    const text = this.describe(raw)
+    if (text) this.statusText = text
+    // 短信真发出 / 打完电话，停在原页即可，用户自己按返回
+  },
+
+  describe(raw) {
+    if (raw === 'pong') return this.statusForReady()
+    if (raw === 'ok:callcfg') return ''
+    if (raw === 'ok:call=dialing') return '拨号中…'
+    if (raw === 'ok:sms=queued') return '发送中…'
+    if (raw === 'ok:sms=sent') return '已发送'
+    if (raw === 'error:call-perm') return '手机未开通话权限'
+    if (raw === 'error:sms-perm') return '手机未开短信权限'
+    if (raw === 'error:call-no-service') return '手机没有通话服务'
+    if (raw === 'error:call-no-number') return '号码为空'
+    if (raw === 'error:call-failed') return '拨号失败'
+    if (raw === 'error:sms-empty') return '短信内容为空'
+    if (raw === 'error:sms-no-service') return '这台手机发不了短信'
+    if (raw === 'error:sms-failed') return '短信未发出'
+    if (raw.indexOf('error:sms=failed:') === 0) return '短信失败 · ' + raw.slice(17)
+    if (raw.indexOf('ok:') === 0) return raw.slice(3)
+    if (/error|failed|denied/.test(raw)) return raw.replace('error:', '')
+    return ''
+  },
+
+  pickSim(s) {
+    this.selectedSubId = s.subId
+    this.step = 'contact'
+    this.statusText = '用「' + s.name + '」'
+    this.toast('用「' + s.name + '」')
+  },
+
+  pickContact(c) {
+    this.sel = c
+    this.step = 'action'
+    this.statusText = ''
+  },
+
+  backToContacts() {
+    this.step = 'contact'
+    this.statusText = ''
+  },
+
+  toPhrase() {
+    if (!this.smsOk) {
+      this.statusText = '手机未开短信权限'
+      this.toast('手机未开短信权限')
+      return
+    }
+    if (!this.phrases.length) {
+      this.statusText = '手机端还没配短语'
+      return
+    }
+    this.step = 'phrase'
+    this.statusText = ''
+  },
+
+  doCall() {
+    if (!this.sel) return
+    if (!this.callOk) {
+      this.statusText = '手机未开通话权限'
+      this.toast('手机未开通话权限')
+      return
+    }
+    if (!this.sel.number) {
+      this.statusText = '号码为空'
+      return
+    }
+    this.statusText = '拨号中…'
+    this.conn.send('cmd', {
+      action: 'call',
+      number: this.sel.number,
+      subId: this.selectedSubId
+    }).catch(() => {
+      this.statusText = '未连接手机'
+    })
+    setTimeout(() => router.back(), 1500)
+  },
+
+  sendPhrase(p) {
+    if (!this.sel) return
+    if (!this.smsOk) {
+      this.statusText = '手机未开短信权限'
+      return
+    }
+    this.statusText = '发送中…'
+    this.toast('发送中…')
+    this.conn.send('cmd', {
+      action: 'sms',
+      number: this.sel.number,
+      text: p,
+      subId: this.selectedSubId
+    }).catch(() => {
+      this.statusText = '未连接手机'
+    })
+  },
+
+  goBack() {
+    router.back()
+  },
+
+  toast(message) {
+    try {
+      prompt.showToast({ message: message, duration: 1600 })
+    } catch (e) {
+      // 手环端 prompt 不可用时静默
+    }
+  },
+
+  computed: {
+    titleText() {
+      if (this.step === 'sim') return '选择 SIM 卡'
+      if (this.step === 'contact') return '联系人'
+      if (this.step === 'action') return '通话 / 短信'
+      if (this.step === 'phrase') return '快捷短语'
+      return '通讯'
+    },
+    simBadge() {
+      if (this.sims.length < 2) return ''
+      if (this.step === 'sim') return ''
+      const hit = this.sims.filter((s) => s.subId === this.selectedSubId)[0]
+      return hit ? hit.name : ''
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #05070c;
+  padding: 6px;
+}
+
+.header {
+  flex-direction: row;
+  align-items: center;
+  height: 32px;
+  margin-bottom: 5px;
+}
+
+.back {
+  font-size: 12px;
+  color: #8ab4ff;
+  padding: 2px 3px;
+}
+
+.title {
+  font-size: 15px;
+  color: #ffffff;
+  font-weight: bold;
+  flex: 1;
+  text-align: center;
+}
+
+.badge {
+  font-size: 10px;
+  color: #7fe0d0;
+  text-align: right;
+  max-width: 42px;
+}
+
+.list {
+  flex: 1;
+}
+
+.item {
+  height: 40px;
+  background-color: rgba(255, 255, 255, 0.055);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  justify-content: center;
+}
+
+.row {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  height: 36px;
+}
+
+.ic {
+  width: 26px;
+  height: 20px;
+  border-radius: 6px;
+  margin-right: 6px;
+  background-color: rgba(127, 224, 208, 0.18);
+  color: #9ff0e2;
+  font-size: 10px;
+  text-align: center;
+}
+
+.col {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.name {
+  width: 100%;
+  font-size: 13px;
+  color: #e8f2f7;
+}
+
+.note {
+  width: 100%;
+  font-size: 10px;
+  color: #7f94a3;
+}
+
+.arrow {
+  font-size: 12px;
+  color: #566a78;
+}
+
+.ptext {
+  flex: 1;
+  font-size: 13px;
+  color: #e8f2f7;
+}
+
+.panel {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 2px;
+}
+
+.pname {
+  font-size: 16px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.pnum {
+  font-size: 11px;
+  color: #7f94a3;
+  margin-top: 2px;
+  margin-bottom: 8px;
+}
+
+.pbtns {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pbtn {
+  width: 76%;
+  height: 34px;
+  border-radius: 12px;
+  background-color: rgba(127, 224, 208, 0.22);
+  border-width: 1px;
+  border-color: rgba(127, 224, 208, 0.5);
+  color: #9ff0e2;
+  font-size: 14px;
+  text-align: center;
+  margin-bottom: 6px;
+}
+
+.pbtn.alt {
+  background-color: rgba(138, 180, 255, 0.2);
+  border-color: rgba(138, 180, 255, 0.5);
+  color: #b8ccff;
+  margin-bottom: 0;
+}
+
+.ptip {
+  font-size: 10px;
+  color: #f2c078;
+  margin-top: 6px;
+}
+
+.pcancel {
+  font-size: 11px;
+  color: #8ab4ff;
+  padding: 6px 10px;
+  margin-top: 4px;
+}
+
+.empty {
+  font-size: 12px;
+  color: #7f94a3;
+  text-align: center;
+  margin-top: 8px;
+}
+
+.tip {
+  font-size: 10px;
+  color: #7f94a3;
+  text-align: center;
+}
+
+.status {
+  font-size: 11px;
+  color: #7fe0d0;
+  text-align: center;
+  height: 16px;
+}
+</style>

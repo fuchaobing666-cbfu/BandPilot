@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.log('band-bridge quickapp created')
+  },
+  onDestroy() {
+    console.log('band-bridge quickapp destroyed')
+  }
+}
+</script>

@@ -1,0 +1,219 @@
+<template>
+  <div class="page">
+    <div class="header">
+      <text class="back" onclick="goBack">‹ 返回</text>
+      <text class="title">应用</text>
+    </div>
+
+    <list class="app-list">
+      <list-item type="app" class="app-item" tid="package" onclick="launch(item)" for="{{ item in apps }}">
+        <div class="row">
+          <div class="dot" style="background-color: {{ item.tint }};"></div>
+          <div class="app-name">
+            <text class="app-name-text" style="color:#e8f2f7;">{{ item.name }}</text>
+          </div>
+          <text class="arrow">›</text>
+        </div>
+      </list-item>
+      <list-item type="empty" if="{{ !apps.length }}">
+        <text class="empty">{{ loading ? '加载中…' : '没有应用，回主页再进' }}</text>
+      </list-item>
+    </list>
+    <text class="hint">{{ statusText }}</text>
+  </div>
+</template>
+
+<script>
+import Interconn from '../../utils/interconn'
+import router from '@system.router'
+
+const TINTS = [
+  'rgba(127,224,208,0.22)', 'rgba(138,180,255,0.22)', 'rgba(250,199,117,0.22)',
+  'rgba(196,154,255,0.22)', 'rgba(151,196,89,0.22)', 'rgba(235,133,133,0.22)'
+]
+
+export default {
+  private: {
+    apps: [],
+    loading: true,
+    statusText: '',
+    linkTimer: null
+  },
+
+  onInit() {
+    this.conn = new Interconn()
+    this.conn.addListener('apps', (msg) => {
+      const list = (msg.apps || []).map((app, i) => {
+        const rawName = String(app.name || app.label || '').trim()
+        return {
+          name: rawName || app.package || '未命名',
+          package: app.package,
+          tint: TINTS[i % TINTS.length]
+        }
+      })
+      this.apps = list
+      this.loading = false
+      this.statusText = '共 ' + list.length + ' 个'
+    })
+    this.conn.addListener('ack', (msg) => {
+      if (msg.msg === 'pong') {
+        this.statusText = '已连接'
+        return
+      }
+      this.statusText = msg.msg || 'ok'
+    })
+    this.conn.addStatusListener((s) => {
+      if (s === 'close' || s === 'error') this.statusText = '未连接'
+      else if (s === 'open') this.statusText = '已连接'
+    })
+  },
+
+  onShow() {
+    // 全局单例 conn 的 onmessage 只能指向一个页面；本页可见时重挂分发器，
+    // 保证应用列表能收到 apps/ack 消息，返回首页时 index 页也会重挂回来。
+    this.conn.rebindDispatcher()
+    this.loading = true
+    this.statusText = '连接中…'
+    this.clearLinkTimer()
+    this.linkTimer = setTimeout(() => {
+      if (this.loading) {
+        this.loading = false
+        this.statusText = '未连接'
+      }
+    }, 4000)
+    this.conn.send('cmd', { action: 'ping' }).catch(() => {
+      this.loading = false
+      this.statusText = '未连接'
+    })
+    this.conn.send('cmd', { action: 'list_apps' }).catch(() => {
+      this.loading = false
+      this.statusText = '未连接'
+    })
+  },
+
+  clearLinkTimer() {
+    if (this.linkTimer) {
+      clearTimeout(this.linkTimer)
+      this.linkTimer = null
+    }
+  },
+
+  onDestroy() {
+    this.clearLinkTimer()
+    this.conn.removeAll()
+  },
+
+  launch(item) {
+    this.conn.send('cmd', { action: 'launch_app', package: item.package }).catch(() => {})
+    this.statusText = item.name + ' →'
+    setTimeout(() => router.back(), 800)
+  },
+
+  goBack() {
+    router.back()
+  },
+
+  computed: {
+    countText() {
+      return this.apps.length ? this.apps.length + '' : ''
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #05070c;
+  padding: 6px;
+}
+
+.header {
+  flex-direction: row;
+  align-items: center;
+  height: 32px;
+  margin-bottom: 5px;
+}
+
+.back {
+  font-size: 12px;
+  color: #8ab4ff;
+  padding: 2px 3px;
+}
+
+.title {
+  font-size: 16px;
+  color: #ffffff;
+  font-weight: bold;
+  flex: 1;
+  text-align: center;
+}
+
+.count {
+  font-size: 11px;
+  color: #7f94a3;
+  width: 34px;
+  text-align: right;
+}
+
+.app-list {
+  flex: 1;
+}
+
+.app-item {
+  height: 40px;
+  background-color: rgba(255, 255, 255, 0.055);
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  justify-content: center;
+}
+
+.row {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  height: 36px;
+}
+
+.dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  margin-right: 8px;
+}
+
+.app-name {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.app-name-text {
+  width: 100%;
+  font-size: 14px;
+}
+
+.arrow {
+  font-size: 12px;
+  color: #566a78;
+}
+
+.empty {
+  font-size: 12px;
+  color: #7f94a3;
+  text-align: center;
+  margin-top: 8px;
+}
+
+.hint {
+  font-size: 11px;
+  color: #7fe0d0;
+  text-align: center;
+  height: 16px;
+}
+</style>
+
+

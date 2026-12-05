@@ -1,0 +1,140 @@
+# BandPilot 腕舵
+
+把小米手环 10 Pro 当成手机的副屏和遥控器。
+
+手环侧是 Vela 快应用，手机侧是 Kotlin 前台服务，两端通过小米 `interconnect` 走 BLE 双向通信：手环展示状态、接收操作，手机负责采集数据并执行控制。
+
+- 当前版本：手环 `1.0.0beta`（versionCode 37）、手机 `1.0.0beta`（versionCode 47）
+- 两端包名统一 `com.example.bandbridge`，签名一致
+
+## 功能
+
+**状态显示**：电量、媒体音量、铃声音量、亮度、WiFi、屏幕亮灭、蜂窝信号（运营商 / 档位 / dBm）、手电、当前音乐、通话与短信能力。
+
+**控制**：
+
+| 类别 | 操作 |
+|---|---|
+| 音量 / 亮度 | 媒体 ±、铃声 ±、亮度 ± |
+| 系统开关 | 飞行模式、手电、热点、锁屏 / 亮屏 |
+| 屏幕工具 | 截屏、录屏 |
+| 应用 | 应用列表、常用应用置顶、直接拉起 |
+| 通讯 | 拨号、快捷短信、联系人 |
+| 手势 | 四向滑动、自动循环滑动 |
+
+**配置**：按钮与状态项的取舍、单列 / 双列布局、操作方式（整页滑动或十字方向键）、手环可触摸区尺寸与手机可操控区内缩，全部在手机上编辑后同步到手环。
+
+## 架构
+
+```
+手环 quickapp（Vela 快应用，designWidth 168）
+  └─ system.interconnect ──BLE── 手机 Bridge App（Kotlin，前台服务）
+                                   ├─ StatusCollector   电量/音量/亮度/WiFi/蜂窝/手电采集
+                                   ├─ BridgeService     收指令、推状态、执行控制（Shizuku shell + binder）
+                                   ├─ MediaWatcher / MusicLauncher  媒体会话与拉起
+                                   ├─ GestureTools      坐标化滑动注入与自动循环
+                                   ├─ TelecomTools      通话 / 短信 / 联系人
+                                   └─ MainActivity      分区 UI、配置编辑、运行日志
+```
+
+链路以 `ping` / `get_status` 的真实应答判定在线，socket 开关只作诊断。手环页面可见时按需拉取状态（动作后立即补推），退出或息屏后手机侧停止轮询；节点丢失超过 45 秒自动回收蓝牙重连，10 分钟内最多一次。
+
+## 环境要求
+
+- 手机：小米 15S Pro（HyperOS / Android 15），开发者选项与 USB 调试已开，Shizuku 可用（无线调试 shell 身份或 KernelSU root）
+- 手环：小米手环 10 Pro，已与小米运动健康配对
+- 电脑：Android SDK + JDK 17；手环打包用 AIoT-IDE 或命令行
+
+## 安装
+
+**1. 手机端**
+
+```bash
+cd android
+gradle assembleRelease        # Gradle 9.5.0 + AGP 8.11.1，版本锁定
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+首次启动会先出隐私政策与免责声明，同意后才申请权限并启动服务。授权时把 Shizuku、通知使用权、定位、通话、短信、联系人、修改系统设置都给上。
+
+**2. 手环端**
+
+```bash
+cd quickapp
+npm install
+npm run build                 # 产物 quickapp/dist/*.rpk
+```
+
+把 rpk push 到手机 `/sdcard/Download/`，用 **AstroBox** 安装（不用 Minstall）。
+
+装之前先断开小米运动健康的设备连接，装完把 AstroBox 从后台划掉——侧载会占用手环的 BLE 通道，不释放会连不上。
+
+**3. 首次连接**
+
+打开手机 App，三个状态胶囊全部变绿后打开手环上的「腕舵」。手环进入即发 `get_config` 拉取配置；节点只在手环打开腕舵时在线，手机端平时推送失败是正常现象。
+
+## 通信协议
+
+| tag | 方向 | 用途 |
+|---|---|---|
+| `status` | 手机 → 手环 | 电量 / 音量 / 亮度 / WiFi / 屏幕 / 蜂窝 / 手电 |
+| `config` | 手机 → 手环 | 按钮、状态项、布局、操作方式、触摸区尺寸、`appVer` |
+| `apps` | 手机 → 手环 | 应用列表（常用置顶） |
+| `music` | 手机 → 手环 | 音乐会话：标题 / 歌手 / 播放状态 |
+| `callcfg` | 手机 → 手环 | SIM、联系人、快捷短语、权限状态 |
+| `loop` | 手机 → 手环 | 自动循环滑动：次数 / 时长 / 下次 |
+| `record` | 手机 → 手环 | 录屏计时 |
+| `cmd` | 手环 → 手机 | 全部控制命令，含 `open_url` |
+
+控制回执形如 `ok:<action>=<result>` / `error:<action>-<reason>`。
+
+## 目录
+
+| 路径 | 说明 |
+|---|---|
+| `quickapp/src/` | 手环页面、`interconnect` 封装、图标 |
+| `quickapp/tools/` | 图标生成脚本 |
+| `android/app/src/` | 手机端 Kotlin 源码、Manifest、res |
+| `android/app/libs/` | 本地 AAR 依赖（小米穿戴 SDK 1.4） |
+| `tools/` | 跨端脚本 |
+| `docs/` | 部署、仓库规则、工程笔记、迭代记录 |
+
+## 排障
+
+收不到消息按顺序核对：包名 → 签名 → 服务是否常驻 → 运行时权限 → 手环 App 是否已装 → 蓝牙节点是否在线。
+
+链路「看着连着但没反应」时，把手环上打开腕舵、手机蓝牙关一下再打开即可恢复。
+
+```bash
+adb logcat -s BandBridge
+# 或把落盘日志拉到 logs/
+pwsh tools/pull-logs.ps1 -Lines 120
+```
+
+细节见 [docs/DEPLOY.md](docs/DEPLOY.md)，平台相关坑见 [docs/工程笔记.md](docs/工程笔记.md)。
+
+## 已知限制
+
+- 控制能力依赖 Shizuku 或 root；纯无权限状态下只能读部分状态。
+- 发短信会弹系统确认页，HyperOS 厂商侧拦截，应用无法绕过。
+- 录屏只录画面，不含声音。
+- 手环端不联网、不落盘，因此没有歌词、没有公告。
+
+## 文档
+
+- [docs/DEPLOY.md](docs/DEPLOY.md) — 部署步骤与卡点
+- [docs/手机部署教程-小米.md](docs/手机部署教程-小米.md) — 真机部署教程
+- [docs/工程笔记.md](docs/工程笔记.md) — 平台限制与踩坑结论
+- [docs/CHANGELOG.md](docs/CHANGELOG.md) — 版本记录
+- [docs/REPOSITORY-RULES.md](docs/REPOSITORY-RULES.md) — 目录约定与入库边界
+
+## 参考
+
+- 手环端 interconnect 用法：`https://github.com/youshen2/com.bandbbs.ebook`
+- 手机端 SDK：`https://github.com/youshen2/com.bandbbs.ebook-android`
+- Vela 快应用文档：`https://iot.mi.com/vela/quickapp/zh/`
+- Shizuku：`https://github.com/RikkaApps/Shizuku`
+
+## 反馈
+
+邮箱 `2160823054@qq.com`，QQ 群 `1131041593`。反馈时请附上手机型号以及应用日志。

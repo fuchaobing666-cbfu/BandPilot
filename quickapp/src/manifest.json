@@ -1,0 +1,45 @@
+{
+  "package": "com.example.bandbridge",
+  "name": "腕舵",
+  "versionName": "1.0.0beta",
+  "versionCode": 37,
+  "minPlatformVersion": 1100,
+  "icon": "/common/icon.png",
+  "simulationVersion": "default",
+  "deviceTypeList": [
+    "watch"
+  ],
+  "features": [
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.prompt"
+    },
+    {
+      "name": "system.router"
+    }
+  ],
+  "config": {
+    "logLevel": "log",
+    "designWidth": 168
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index",
+        "launchMode": "singleTask"
+      },
+      "pages/apps": {
+        "component": "apps"
+      },
+      "pages/phone": {
+        "component": "phone"
+      }
+    }
+  },
+  "display": {
+    "backgroundColor": "#000000"
+  }
+}
