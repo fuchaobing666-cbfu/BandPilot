@@ -911,3 +911,32 @@ inset_x = 150 → 可操控区 x ∈ [150, 1290]
 - 标签 `v1.0.0-beta.1` 指向本版；首发 Release 附件为 `BandPilot-phone-1.0.0beta.apk` 与 `BandPilot-band-1.0.0beta.rpk`，标注 prerelease。
 - 附件名用 ASCII，中文名在 Windows 下经 gh 传参会被截断成 `-.-1.0.0beta.apk`；显示 label 仍是中文。
 - README 顶部版本行对齐为手环 38 / 手机 51，并补发布页入口。
+
+# 2026-12-05 夜 · 1.0.0beta 补丁：通知监听器掉线自愈，音乐卡片不再假死（手机 53）
+
+> 手环仍是 38，手机端 51 → 53，协议只加一个 `live` 字段（手环可忽略）。
+
+## 现象
+
+手机在放歌，手环和手机端都显示"没有应用在播放"。重启 App 也没用。
+
+## 根因
+
+通知使用权在系统里是"已允许"（`enabled_notification_listeners` 有 MediaWatcher），
+但系统并没有把它绑定上——`dumpsys notification` 的 Live listeners 里查不到它，
+于是 `getActiveSessions()` 一条会话都读不到。APK 覆盖安装、应用被强停之后都会这样。
+
+## 修法
+
+- `MediaWatcher` 新增 `isLive()`：区分"已授权"和"真的绑上了"。
+- `ensureBound()`：先走系统 `requestRebind()`；3 秒后仍不在线，用 Shizuku 的 shell 身份
+  `cmd notification disallow_listener/allow_listener` 摘掉再挂回。实测 HyperOS 上
+  `requestRebind()` 对强停过的监听器无效，只有 shell 重挂能救回来。
+- `BridgeService` 节点巡检里顺带调一次（30 秒节流，shell 那条 60 秒节流）。
+- 音乐卡：掉线时显示「通知使用权掉线了」，按钮变「点此重挂」，点了直接救，不跳设置页。
+- `music` 状态包加 `live` 字段；未绑定时不再报 `active=true`，避免手环显示空歌名。
+
+## 验证
+
+强停 App 复现（live=0）→ 启动后日志出现 `请求重挂` → 3 秒后 `shell 重挂通知监听器 off=ok: on=ok:` → live=1，
+`push music active=true ... title=...` 恢复。

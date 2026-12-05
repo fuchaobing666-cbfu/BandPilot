@@ -513,7 +513,9 @@ class MainActivity : Activity() {
             // Shizuku 不可用时忽略
         }
         refreshPills()
-        // 从"通知使用权"页返回时授权可能刚生效，重抓一次会话
+        // 从"通知使用权"页返回时授权可能刚生效，重抓一次会话；
+        // 已授权但没绑上（更新/强停之后）就让系统重挂一次
+        MediaWatcher.ensureBound(this)
         MediaWatcher.refresh()
         renderMusic(MediaWatcher.now)
     }
@@ -1079,7 +1081,19 @@ class MainActivity : Activity() {
         musicControls = row
         body.addView(row, topMargin(dp(12)))
 
-        musicAuthBtn = secondaryButton("开启通知使用权") { grantMediaAccess() }
+        musicAuthBtn = secondaryButton("开启通知使用权") {
+            // 已授权但系统没绑上：直接请系统重挂，不用再跑一遍设置页
+            if (MediaWatcher.isGranted(this)) {
+                MediaWatcher.forceRebind(this)
+                toast("已请求系统重挂通知监听器")
+                Handler(Looper.getMainLooper()).postDelayed({
+                    MediaWatcher.refresh()
+                    renderMusic(MediaWatcher.now)
+                }, 1500L)
+            } else {
+                grantMediaAccess()
+            }
+        }
         body.addView(musicAuthBtn, topMargin(dp(12)))
 
         card.addView(body, match())
@@ -1111,19 +1125,30 @@ class MainActivity : Activity() {
 
     private fun renderMusic(n: MediaWatcher.Now?) {
         val granted = MediaWatcher.isGranted(this)
+        // 授权为 true 不代表系统真的绑上了：更新/强停后会出现"已允许但没连接"，
+        // 这时所有会话都读不到，界面只会像"没在播放"，必须区分开
+        val live = MediaWatcher.isLive()
         val targetLabel = musicTargetPkg?.let { appLabelOf(it) }
 
         // 标题右边：小圆点 + 当前绑定的应用，点一下换
         musicAppLabel?.text = if (!musicCardEnabled) "" else
             "· " + if (musicFollowSystem) "自动" else (targetLabel ?: musicTargetPkg)
 
-        musicAuthBtn?.visibility = if (granted) View.GONE else View.VISIBLE
-        musicControls?.visibility = if (granted) View.VISIBLE else View.GONE
+        musicAuthBtn?.visibility = if (granted && live) View.GONE else View.VISIBLE
+        musicAuthBtn?.text = if (granted) "通知使用权掉线 · 点此重挂" else "开启通知使用权"
+        musicControls?.visibility = if (granted && live) View.VISIBLE else View.GONE
 
         if (!granted) {
             musicMeta?.text = "未开启"
             musicTitle?.text = "音乐卡片待启用"
             musicArtist?.text = "开启通知使用权后显示正在播放，并遥控切歌"
+            return
+        }
+
+        if (!live) {
+            musicMeta?.text = "未连接"
+            musicTitle?.text = "通知使用权掉线了"
+            musicArtist?.text = "系统没把监听器绑上来，点下面按钮重挂"
             return
         }
 

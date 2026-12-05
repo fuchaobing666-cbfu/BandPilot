@@ -154,6 +154,16 @@ class MediaWatcher : NotificationListenerService() {
         private var controller: MediaController? = null
         private var instance: MediaWatcher? = null
 
+        /** 上次请求系统重挂的时间，用来节流 */
+        @Volatile
+        private var lastRebindAt = 0L
+
+        /** 上次用 shell 重挂的时间（比 requestRebind 更重，节流久一点） */
+        @Volatile
+        private var lastShellRebindAt = 0L
+
+        private val retryHandler = Handler(Looper.getMainLooper())
+
         /**
          * 指定 App 模式：只认这个包名的会话，别的应用在播也不接管。
          * null = 跟随系统（谁在播就控谁）。
@@ -214,6 +224,82 @@ class MediaWatcher : NotificationListenerService() {
         /** 从设置页回来后重新抓一次会话 */
         fun refresh() {
             instance?.bindSessions()
+        }
+
+        /** 系统是否真的把它绑上来了（授权为 true 不代表这里为 true） */
+        fun isLive(): Boolean = instance != null
+
+        /**
+         * 自愈：设置里"已允许"但系统并没绑定（换包、更新、被强停之后会这样），
+         * 此时 getActiveSessions 拿不到任何会话，界面只会显示"没在播放"。
+         *
+         * 两步走：先用系统的 requestRebind 请求重挂；3 秒后还是没起来，
+         * 再用 Shizuku/su 的 shell 身份把它摘掉再挂回去——实测 HyperOS 上
+         * 强停过的监听器只有这一招能救回来（requestRebind 会被忽略）。
+         *
+         * @return 真的发出了重挂请求
+         */
+        fun ensureBound(ctx: Context): Boolean {
+            if (instance != null) return false
+            if (!isGranted(ctx)) return false
+            val now = System.currentTimeMillis()
+            if (now - lastRebindAt < 30_000L) return false
+            lastRebindAt = now
+            val app = ctx.applicationContext
+            val issued = try {
+                requestRebind(ComponentName(app, MediaWatcher::class.java))
+                AppLog.i(TAG, "通知使用权已授权但未连接，请求重挂")
+                true
+            } catch (e: Throwable) {
+                AppLog.w(TAG, "请求重挂通知监听器失败", e)
+                false
+            }
+            // 系统不理 requestRebind 时兜底：错开 3 秒复查，仍不在线就用 shell 重挂
+            retryHandler.postDelayed({
+                if (instance == null && isGranted(app)) rebindViaShell(app)
+            }, 3_000L)
+            return issued
+        }
+
+        /** 用户手动点"重挂"：先 requestRebind，再兜底 shell，不受 30 秒节流限制 */
+        fun forceRebind(ctx: Context) {
+            lastRebindAt = System.currentTimeMillis()
+            val app = ctx.applicationContext
+            try {
+                requestRebind(ComponentName(app, MediaWatcher::class.java))
+                AppLog.i(TAG, "手动重挂通知监听器")
+            } catch (e: Throwable) {
+                AppLog.w(TAG, "手动重挂失败", e)
+            }
+            retryHandler.postDelayed({
+                if (instance == null) rebindViaShell(app)
+            }, 1_200L)
+        }
+
+        /**
+         * 用 shell 摘掉再挂回监听器。HyperOS 上这是唯一能救回"已允许但未绑定"的办法。
+         * 走子线程，ShellExecutor 会 waitFor 阻塞。
+         */
+        private fun rebindViaShell(ctx: Context) {
+            if (instance != null) return
+            val now = System.currentTimeMillis()
+            if (now - lastShellRebindAt < 60_000L) return
+            lastShellRebindAt = now
+            if (!ShellExecutor.shizukuAlive()) {
+                AppLog.w(TAG, "没连上 Shizuku，无法重挂通知监听器")
+                return
+            }
+            val comp = componentId(ctx)
+            Thread {
+                val off = ShellExecutor.exec("cmd notification disallow_listener $comp")
+                try {
+                    Thread.sleep(500)
+                } catch (e: InterruptedException) {
+                    // 忽略
+                }
+                val on = ShellExecutor.exec("cmd notification allow_listener $comp")
+                AppLog.i(TAG, "shell 重挂通知监听器 off=$off on=$on")
+            }.start()
         }
     }
 }

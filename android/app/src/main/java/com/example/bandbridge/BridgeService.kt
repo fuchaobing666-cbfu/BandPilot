@@ -326,6 +326,9 @@ class BridgeService : Service() {
                 bandOnline = false
                 maybeRecoverLink()
             }
+            // 通知使用权：设置里"已允许"但系统没绑定时（更新、强停后会这样）音乐卡片会一直空，
+            // 这里跟着节点巡检顺手自愈，内部有 30 秒节流
+            MediaWatcher.ensureBound(this@BridgeService)
             handler.postDelayed(this, NODE_CHECK_MS)
         }
     }
@@ -473,6 +476,8 @@ class BridgeService : Service() {
         val follow = prefs.getBoolean("music_follow", true)
         val target = prefs.getString("music_target", null)
         val granted = MediaWatcher.isGranted(this)
+        // 已允许但系统没绑上时读不到任何会话，这时不能报"在播"，否则手环会显示空白歌名
+        val live = MediaWatcher.isLive()
         val targetLabel = target?.let { pkg ->
             try {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -481,11 +486,12 @@ class BridgeService : Service() {
             }
         }
         // 指定模式下目标包没有会话，就当"没在跑"，别把别的 App 的歌名顶上去
-        val active = granted && n != null && (follow || target == null || n.pkg == target)
+        val active = granted && live && n != null && (follow || target == null || n.pkg == target)
         return JSONObject()
             .put("tag", "music")
             .put("on", enabled)
             .put("granted", granted)
+            .put("live", live)
             .put("follow", follow)
             .put("target", targetLabel ?: "")
             .put("active", active)

@@ -11,7 +11,7 @@ android {
         applicationId 'com.example.bandbridge'
         minSdk 26
         targetSdk 35
-        versionCode 51
+        versionCode 53
         versionName '1.0.0beta'
     }
 
@@ -43,6 +43,8 @@ dependencies {
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
 }
+
+
 
 
 
