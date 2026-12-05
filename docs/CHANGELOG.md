@@ -940,3 +940,34 @@ inset_x = 150 → 可操控区 x ∈ [150, 1290]
 
 强停 App 复现（live=0）→ 启动后日志出现 `请求重挂` → 3 秒后 `shell 重挂通知监听器 off=ok: on=ok:` → live=1，
 `push music active=true ... title=...` 恢复。
+
+# 2026-12-05 夜 · 1.0.0beta 补丁：首进页面状态卡延迟刷新（手环 39 / 手机 54）
+
+> 手环 38 → 39，手机 53 → 54；协议无新增字段。
+
+## 现象
+
+进入手环应用，右上角已显示"已连接"，但电量、亮度、WiFi、蜂窝等状态卡一直停在占位值（`--`），
+要等很久，或息屏再亮一次才刷出来。
+
+## 根因
+
+状态包是按需拉取：手环发 `get_status`，手机才回 `status`。
+
+- `get_status` 只有 `refresh()` 一处发送，`refresh()` 只被 `checkLink()` 调用；
+- 首进页面瞬间 `getApkStatus()` 还没返回 CONNECTED，`checkLink()` 在 `!available` 分支提前 return，`refresh()` 被跳过；
+- `onShow()` 直接拉了 music/loop/callcfg/config，唯独没拉 status；
+- socket `onopen` 只打诊断日志，通道后开时没有补拉；
+- 手机侧节点恢复时只补 config 和音乐状态，也没补 status。
+
+## 修法
+
+- 手环 `onShow()` 直接发 `get_status`，并隔 1.2 秒补发一次（与 loop_status 同口径，避开唤醒丢包）；
+- socket `open` 后延时 300ms 跑一次 `checkLink()`，覆盖"进页面时通道还没开"的场景；
+- 新增 `requestStatus()` 及其定时器清理，`onHide()` 一并清掉；
+- 手机侧节点从掉线恢复时，除 config、音乐状态外补推一次 `pushStatus()` 兜底。
+
+## 验证状态
+
+- 手环 RPK 构建通过（71,995 B）；手机 release APK 构建通过，versionCode 54（223,012 B）。
+- 已装机实测：进入应用连上后电量、亮度等状态卡首屏即出，无需息屏再亮；日常操作未复现异常。

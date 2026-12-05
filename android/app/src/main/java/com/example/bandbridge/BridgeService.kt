@@ -317,6 +317,9 @@ class BridgeService : Service() {
                         AppLog.i(TAG, "node recovered, resend config")
                         sendConfig(silentFailure = true)
                         pushMusicState(force = true)
+                        // 状态卡也是按需拉取：链路恢复时主动补一版，避免手环首进页面
+                        // 没来得及发 get_status 就一直显示占位值
+                        pushStatus()
                     }
                 } else {
                     if (wasOnline) AppLog.w(TAG, "node lost")

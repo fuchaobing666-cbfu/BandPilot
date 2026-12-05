@@ -300,6 +300,8 @@ export default {
     configTimer: null,
     loopTicker: null,
     loopSyncTimer: null,
+    statusSyncTimer: null,
+    openRetryTimer: null,
     pendingAction: ''
   },
 
@@ -311,6 +313,15 @@ export default {
       // 之前 open 覆盖 status 造成"连接中"，close 又直接 markLost 造成"手机无响应"。
       // 现在 socket 事件只上报诊断，业务状态完全由 ping/pong 应答流决定。
       this.diagToPhone('socket:' + s + '|status=' + this.status)
+      if (s === 'open') {
+        // 进页面时链路可能还没就绪：onShow 里的 checkLink 会因 available=false 提前返回，
+        // 通道后开时这里补一次，延时 300ms 等握手完成，避免状态卡一直空着。
+        this.clearOpenRetryTimer()
+        this.openRetryTimer = setTimeout(() => {
+          this.openRetryTimer = null
+          this.checkLink()
+        }, 300)
+      }
     })
     this.conn.addListener('status', (msg) => this.onStatus(msg))
     this.conn.addListener('record', (msg) => this.onRecord(msg))
@@ -352,6 +363,10 @@ export default {
     // 循环可能在上次息屏后继续跑；先立即取一次，再晚 1.2 秒补一次，避开蓝牙刚唤醒的丢包
     this.conn.send('cmd', { action: 'loop_status' }).catch(() => {})
     this.requestLoopStatus(1200)
+    // 状态卡：onShow 瞬间链路可能还没就绪，checkLink 会因 available=false 提前返回、
+    // 跳过 refresh()；这里直接拉一次，再隔 1.2 秒补一次，避开蓝牙刚唤醒的丢包。
+    this.conn.send('cmd', { action: 'get_status' }).catch(() => {})
+    this.requestStatus(1200)
     if (this.loopRunning) this.startLoopTicker()
     this.syncRecordTimer()
   },
@@ -362,6 +377,8 @@ export default {
     this.clearLinkTimer()
     this.clearConfigTimer()
     this.clearLoopSyncTimer()
+    this.clearStatusSyncTimer()
+    this.clearOpenRetryTimer()
     this.stopLoopTicker()
   },
 
@@ -875,6 +892,25 @@ export default {
     if (this.loopSyncTimer) {
       clearTimeout(this.loopSyncTimer)
       this.loopSyncTimer = null
+    }
+  },
+  requestStatus(delay) {
+    this.clearStatusSyncTimer()
+    this.statusSyncTimer = setTimeout(() => {
+      this.statusSyncTimer = null
+      this.conn.send('cmd', { action: 'get_status' }).catch(() => {})
+    }, delay)
+  },
+  clearStatusSyncTimer() {
+    if (this.statusSyncTimer) {
+      clearTimeout(this.statusSyncTimer)
+      this.statusSyncTimer = null
+    }
+  },
+  clearOpenRetryTimer() {
+    if (this.openRetryTimer) {
+      clearTimeout(this.openRetryTimer)
+      this.openRetryTimer = null
     }
   },
   startLoopTicker() {
