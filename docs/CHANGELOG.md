@@ -1223,3 +1223,43 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
 - 手机端日志 `cellular sims=2 dataSub=1 dataOn=true`，两卡数据完整（反证渲染层问题）；
 - 已推 `/sdcard/Download/BandPilot-band-1.0.5.rpk`；
 - 待用户装包确认：卡1 / 卡2 两行是否都在、当前上网卡是否高亮、点卡 2 是否切过去。
+
+# 2026-12-15 · 手机 1.0.6（60）+ 手环 1.0.6（45）：蜂窝卡重做、信号格数对齐手机
+
+> 手机 APK 已装机（223,788 B），手环包已推 `/sdcard/Download/BandPilot-band-1.0.6.rpk`（73,687 B）。
+
+## 一、蜂窝卡重做（1.0.4 的版式信息密度太低）
+
+1.0.4 的形态是「标题行 + 两行纯文字」，一行里塞 `卡1 中国广电 4/4`，既看不出哪张在跑流量，也没有明确的切换入口。
+
+新形态，一行一张卡：
+
+```
+蜂窝                        （正常时右侧留白，只在关闭/无卡时出现文字）
+卡1 中国广电  ▮▮▮▮  [上网中]   ← 实心亮胶囊 = 当前承载流量的卡
+卡2 中国电信  ▮▮▮▮  [ 切换 ]   ← 描边胶囊 = 点这行就切过去
+```
+
+- 信号改成 4 根高度递增的竖条（`sig b1..b4`），亮起根数 = 格数，比 `4/4` 这种文字快得多。
+- 切换按钮直接做在卡行右侧：当前卡是实心亮胶囊「上网中」，另一张是描边「切换」，整行可点（`pickDataCard`）。
+- 单卡时按钮位留空（没有"切换"这回事）；无卡 / 无权限时仍走 `simEmpty` 一行提示。
+- 标题行右侧只在「已关闭」「需电话权限」「无 SIM」时出字，其余留白 —— 底色已经在表达开关。
+- 方案图：`docs/手环蜂窝卡改版.png`（三态：走卡1 / 走卡2 / 数据关闭），脚本 `docs/draw-cellcard.ps1`。
+
+## 二、卡2 一直 3 格、手机是满格
+
+- 根因：格数用 dBm 自算（`-85/-95/-105` 分档），而 HyperOS 状态栏画格用的是自家 `miuiLevel`，两者不是一套刻度。真机实测卡2 `-92dBm`：AOSP `level=1`、自算 `3`、`miuiLevel=4`（手机显示满格）。
+- 取数位置也踩了一次坑：`miuiLevel` 挂在 `CellSignalStrengthNr` 上（`dumpsys telephony.registry` 里可见 `CellSignalStrengthNr:{ ... miuiLevel = 4 ... }`），不在 `SignalStrength` 上，所以要从 `cellSignalStrengths` 里的单元对象反射 `getMiuiLevel()`，取不到再退回 `SignalStrength`。
+- `getMiuiLevel()` 是小米加的方法，不在 AOSP hiddenapi 名单里；已从真机 `/system/framework/framework.jar` 里 grep 到该符号，普通应用可反射。
+- 兜底链：`miuiLevel` → 按 dBm 自算 → AOSP `level`。
+- 常驻诊断日志：`sim slot=1 dbm=-72 aosp=3 miui=4 shown=4`，格数再对不上先看这行。
+
+## 验证
+
+- 手环构建 `1.0.6 / 45`，73,687 B，`[sync-version] APP_VER -> 1.0.6`；
+- 手机构建 `1.0.6 / 60`，223,788 B，`dumpsys` 版本一致；
+- 真机采集（手机端「调试 → 检测状态采集」触发）：
+  `sim slot=1 dbm=-72 aosp=3 miui=4 shown=4`、
+  `sim slot=2 dbm=-92 aosp=1 miui=4 shown=4`、
+  `cellular sims=2 dataSub=1 dataOn=true` —— 两卡格数与状态栏一致；
+- 待用户装包确认：新卡片版式、点「切换」是否真的切过去。

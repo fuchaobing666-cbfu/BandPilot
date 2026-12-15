@@ -123,18 +123,16 @@ class StatusCollector(private val context: Context) {
                     val slot = info.simSlotIndex + 1
                     val subTm = tm.createForSubscriptionId(info.subscriptionId)
                     val ss = try { subTm.signalStrength } catch (e: Exception) { null }
-                    // 格数：优先用 dBm 自己算。厂商对 SignalStrength.level 的口径不一致
-                    // （HyperOS 把 -77dBm 这种强信号压到 3 格），而状态栏用的是自家 miuiLevel，
-                    // 直接用 AOSP level 会和用户看到的格子对不上。
-                    val rawDbm = try {
-                        // getCellSignalStrengths() 是公开 API（API 29+）；单数的
-                        // getCellSignalStrength() 是 hidden API，反射必失败（表现为 dbm 恒 -999）
-                        val cells = if (Build.VERSION.SDK_INT >= 29) ss?.cellSignalStrengths else null
-                        val cell = cells?.firstOrNull { it.dbm > -200 }
-                        cell?.dbm ?: -999
+                    // 格数：优先用 miuiLevel（见下），拿不到才退回 dBm 自算
+                    // getCellSignalStrengths() 是公开 API（API 29+）；单数的
+                    // getCellSignalStrength() 是 hidden API，反射必失败（表现为 dbm 恒 -999）
+                    val sigCells = try {
+                        if (Build.VERSION.SDK_INT >= 29) ss?.cellSignalStrengths else null
                     } catch (e: Exception) {
-                        -999
+                        null
                     }
+                    val sigCell = sigCells?.firstOrNull { it.dbm > -200 }
+                    val rawDbm = try { sigCell?.dbm ?: -999 } catch (e: Exception) { -999 }
                     val dbm = if (rawDbm > -200) rawDbm else -999
                     val levelByDbm = when {
                         dbm >= -85 -> 4
@@ -145,6 +143,21 @@ class StatusCollector(private val context: Context) {
                         else -> -1
                     }
                     val level = if (levelByDbm >= 0) levelByDbm else (ss?.level ?: -1)
+                    // HyperOS 状态栏画格子用的是 miuiLevel，它在 CellSignalStrengthNr/Lte 这些单元对象上
+                    // （dumpsys 可见 `CellSignalStrengthNr:{ ... miuiLevel = 4 ... }`），SignalStrength 本身没有。
+                    // 真机实测 -92dBm 给 4 格，而 AOSP level=1、按 dBm 自算=3，所以必须优先取它。
+                    // getMiuiLevel 是小米加的方法，不在 AOSP hiddenapi 名单里，普通应用可反射（framework.jar 里已确认存在）。
+                    val miuiLevel = try {
+                        val target: Any? = sigCell ?: ss
+                        val m = target?.javaClass?.getMethod("getMiuiLevel")
+                        m?.isAccessible = true
+                        (m?.invoke(target) as? Int) ?: -1
+                    } catch (e: Throwable) {
+                        -1
+                    }
+                    val shownLevel = if (miuiLevel >= 0) minOf(miuiLevel, 4) else level
+                    // 常驻诊断：格数对不上时先看这行（miui=-1 说明反射没通，落回自算）
+                    AppLog.i(TAG, "sim slot=$slot dbm=$dbm aosp=${ss?.level} miui=$miuiLevel shown=$shownLevel")
                     val carrier = info.carrierName?.toString()
                         ?: info.displayName?.toString()
                         ?: "SIM$slot"
@@ -154,7 +167,7 @@ class StatusCollector(private val context: Context) {
                             .put("slot", slot)
                             .put("subId", info.subscriptionId)
                             .put("carrier", carrier)
-                            .put("level", level)
+                            .put("level", shownLevel)
                             .put("dbm", dbm)
                             .put("data", data)
                     )
@@ -389,4 +402,5 @@ class StatusCollector(private val context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 }
+
 

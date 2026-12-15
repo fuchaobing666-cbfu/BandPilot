@@ -66,10 +66,32 @@
       <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};">
         <div class="crow" onclick="cmdData">
           <text class="clabel">蜂窝</text>
-          <text class="cvalue">{{ dataRightText }}</text>
+          <text class="cvalue" if="{{ dataRightText }}">{{ dataRightText }}</text>
         </div>
-        <text class="{{ sim1Class }}" if="{{ sim1 }}" onclick="pickDataCard(0)">{{ sim1 }}</text>
-        <text class="{{ sim2Class }}" if="{{ sim2 }}" onclick="pickDataCard(1)">{{ sim2 }}</text>
+        <div class="simrow" if="{{ sim1 }}" onclick="pickDataCard(0)">
+          <div class="simleft">
+            <text class="simname">{{ sim1 }}</text>
+            <div class="sigbox">
+              <div class="{{ sim1Lv >= 1 ? 'sig b1 on' : 'sig b1' }}"></div>
+              <div class="{{ sim1Lv >= 2 ? 'sig b2 on' : 'sig b2' }}"></div>
+              <div class="{{ sim1Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
+              <div class="{{ sim1Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
+            </div>
+          </div>
+          <text class="{{ sim1BadgeClass }}" if="{{ sim1Badge }}">{{ sim1Badge }}</text>
+        </div>
+        <div class="simrow" if="{{ sim2 }}" onclick="pickDataCard(1)">
+          <div class="simleft">
+            <text class="simname">{{ sim2 }}</text>
+            <div class="sigbox">
+              <div class="{{ sim2Lv >= 1 ? 'sig b1 on' : 'sig b1' }}"></div>
+              <div class="{{ sim2Lv >= 2 ? 'sig b2 on' : 'sig b2' }}"></div>
+              <div class="{{ sim2Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
+              <div class="{{ sim2Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
+            </div>
+          </div>
+          <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
+        </div>
         <text class="simline" if="{{ !sim1 }}">{{ simEmpty }}</text>
       </div>
     </div>
@@ -215,7 +237,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.5'
+const APP_VER = '1.0.6'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -1326,49 +1348,62 @@ export default {
       if (!this.screenKnown) return ''
       return this.screenOn ? '亮屏' : '息屏'
     },
-    // 与 WiFi 同口径：底色表达开关，右侧只放识别信息，不再重复"数据开/数据关"
+    // 与 WiFi 同口径：底色表达开关；只有"关"和"异常"才需要文字，正常时右侧留白
     dataRightText() {
       if (!this.dataOn) return '已关闭'
-      if (this.sims.length >= 2) {
-        // 双卡时这行回答"现在走哪张卡上网"，比单纯写"双卡"有用
-        const idx = this.sims.findIndex((s) => s && s.subId && s.subId === this.dataSub)
-        if (idx >= 0) return '卡' + (this.sims[idx].slot || idx + 1) + ' 上网'
-        return '双卡'
-      }
-      const s = this.sims[0]
-      if (!s) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
-      return (s.carrier || '').slice(0, 6)
+      if (!this.sims.length) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM'
+      return ''
     },
     /**
-     * 卡号一律用手机端给的 slot（collectCellular 里是 simSlotIndex + 1，已经 1 起）。
-     * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法，各写各的。
+     * 一行一张卡：左侧卡号+运营商，中间 4 根信号条，右侧"上网中/切换"按钮。
+     * 卡号直接用手机端下发的 slot（collectCellular 里是 simSlotIndex + 1，已经 1 起）。
+     * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法。
      */
     sim1() {
       const s = this.sims[0]
       if (!s) return ''
-      const lv = (typeof s.level === 'number' && s.level >= 0) ? s.level + '/4' : '--'
-      return '卡' + (s.slot || 1) + ' ' + (s.carrier || '').slice(0, 4) + ' ' + lv
+      return '卡' + (s.slot || 1) + ' ' + (s.carrier || '').slice(0, 4)
     },
     sim2() {
       const s = this.sims[1]
       if (!s) return ''
-      const lv = (typeof s.level === 'number' && s.level >= 0) ? s.level + '/4' : '--'
-      return '卡' + (s.slot || 2) + ' ' + (s.carrier || '').slice(0, 4) + ' ' + lv
+      return '卡' + (s.slot || 2) + ' ' + (s.carrier || '').slice(0, 4)
+    },
+    sim1Lv() {
+      const s = this.sims[0]
+      if (!s || typeof s.level !== 'number' || s.level < 0) return 0
+      return s.level > 4 ? 4 : s.level
+    },
+    sim2Lv() {
+      const s = this.sims[1]
+      if (!s || typeof s.level !== 'number' || s.level < 0) return 0
+      return s.level > 4 ? 4 : s.level
+    },
+    sim1On() {
+      const s = this.sims[0]
+      return !!(s && s.subId && s.subId === this.dataSub)
+    },
+    sim2On() {
+      const s = this.sims[1]
+      return !!(s && s.subId && s.subId === this.dataSub)
+    },
+    // 单卡没有"切换"这回事，按钮位留空
+    sim1Badge() {
+      if (this.sims.length < 2) return ''
+      return this.sim1On ? '上网中' : '切换'
+    },
+    sim2Badge() {
+      if (this.sims.length < 2) return ''
+      return this.sim2On ? '上网中' : '切换'
+    },
+    sim1BadgeClass() {
+      return (this.sim1On && this.dataOn) ? 'badge on' : 'badge'
+    },
+    sim2BadgeClass() {
+      return (this.sim2On && this.dataOn) ? 'badge on' : 'badge'
     },
     simEmpty() {
-      if (this.cellError === 'no-permission') return '需电话权限'
-      return '无 SIM 卡'
-    },
-    /** 当前承载流量的那张卡高亮；拿不到 dataSub（无权限）时退化成普通行 */
-    sim1Class() {
-      const s = this.sims[0]
-      const on = !!(s && s.subId && this.dataOn && s.subId === this.dataSub)
-      return on ? 'simline on' : 'simline'
-    },
-    sim2Class() {
-      const s = this.sims[1]
-      const on = !!(s && s.subId && this.dataOn && s.subId === this.dataSub)
-      return on ? 'simline on' : 'simline'
+      return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
     },
     // ---- 卡片二级页 ----
     ctlOpen() { return !!this.ctlKind },
@@ -1634,7 +1669,69 @@ export default {
   color: #d6e4ec;
 }
 
-/* 每张卡一行，整行可点（切换上网卡） */
+/* 每张卡一行：左「卡1 中国广电」+ 信号条，右侧「上网中 / 切换」按钮 */
+.simrow {
+  width: 100%;
+  height: 22px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.simleft {
+  flex-direction: row;
+  align-items: center;
+}
+
+.simname {
+  font-size: 11px;
+  line-height: 14px;
+  color: #b9cbd6;
+}
+
+/* 4 根信号条，高度递增；亮起=当前格数 */
+.sigbox {
+  flex-direction: row;
+  align-items: flex-end;
+  height: 13px;
+  margin-left: 5px;
+}
+
+.sig {
+  width: 3px;
+  margin-right: 2px;
+  border-radius: 1px;
+  background-color: #33475a;
+}
+
+.sig.b1 { height: 5px; }
+.sig.b2 { height: 7px; }
+.sig.b3 { height: 9px; }
+.sig.b4 { height: 11px; }
+
+.sig.on {
+  background-color: #8ef0d2;
+}
+
+/* 切换按钮：当前卡为实心亮胶囊，另一张为描边胶囊 */
+.badge {
+  font-size: 9px;
+  color: #9fb4c2;
+  border: 1px solid #3d5262;
+  border-radius: 9px;
+  padding: 0 6px;
+  height: 15px;
+  line-height: 13px;
+}
+
+.badge.on {
+  color: #08202a;
+  background-color: #8ef0d2;
+  border-color: #8ef0d2;
+}
+
+/* 无卡 / 无权限时的提示行 */
 .simline {
   width: 100%;
   font-size: 11px;
@@ -1642,13 +1739,6 @@ export default {
   height: 20px;
   line-height: 20px;
   margin-top: 2px;
-}
-
-/* 当前承载流量的那张卡：亮色 + 左侧竖条，一眼能看出在走哪张 */
-.simline.on {
-  color: #8ef0d2;
-  border-left: 2px solid #8ef0d2;
-  padding-left: 5px;
 }
 
 .trow {
