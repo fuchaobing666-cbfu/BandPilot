@@ -123,14 +123,28 @@ class StatusCollector(private val context: Context) {
                     val slot = info.simSlotIndex + 1
                     val subTm = tm.createForSubscriptionId(info.subscriptionId)
                     val ss = try { subTm.signalStrength } catch (e: Exception) { null }
-                    val level = ss?.level ?: -1
-                    // cellSignalStrength/dBm 是高版本 API，用反射避免版本/可见性差异
-                    val dbm = try {
-                        val cell = ss?.javaClass?.getMethod("getCellSignalStrength")?.invoke(ss)
-                        (cell?.javaClass?.getMethod("getDbm")?.invoke(cell) as? Int) ?: -999
+                    // 格数：优先用 dBm 自己算。厂商对 SignalStrength.level 的口径不一致
+                    // （HyperOS 把 -77dBm 这种强信号压到 3 格），而状态栏用的是自家 miuiLevel，
+                    // 直接用 AOSP level 会和用户看到的格子对不上。
+                    val rawDbm = try {
+                        // getCellSignalStrengths() 是公开 API（API 29+）；单数的
+                        // getCellSignalStrength() 是 hidden API，反射必失败（表现为 dbm 恒 -999）
+                        val cells = if (Build.VERSION.SDK_INT >= 29) ss?.cellSignalStrengths else null
+                        val cell = cells?.firstOrNull { it.dbm > -200 }
+                        cell?.dbm ?: -999
                     } catch (e: Exception) {
                         -999
                     }
+                    val dbm = if (rawDbm > -200) rawDbm else -999
+                    val levelByDbm = when {
+                        dbm >= -85 -> 4
+                        dbm >= -95 -> 3
+                        dbm >= -105 -> 2
+                        dbm >= -115 -> 1
+                        dbm > -200 -> 0
+                        else -> -1
+                    }
+                    val level = if (levelByDbm >= 0) levelByDbm else (ss?.level ?: -1)
                     val carrier = info.carrierName?.toString()
                         ?: info.displayName?.toString()
                         ?: "SIM$slot"

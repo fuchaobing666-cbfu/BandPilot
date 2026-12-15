@@ -971,3 +971,44 @@ inset_x = 150 → 可操控区 x ∈ [150, 1290]
 
 - 手环 RPK 构建通过（71,995 B）；手机 release APK 构建通过，versionCode 54（223,012 B）。
 - 已装机实测：进入应用连上后电量、亮度等状态卡首屏即出，无需息屏再亮；日常操作未复现异常。
+
+# 2026-12-15 · 1.0.1：通讯页交互修正 + 蜂窝信号口径修正（手环 40 / 手机 55）
+
+> 手环 39 → 40，手机 54 → 55；协议字段未变，`cellular.sims[].level / dbm` 取值口径变了。
+
+## 一、手环通讯页（`quickapp/src/pages/phone/phone.ux`）
+
+**现象**：选完联系人进入"通话 / 短信"页，底部有"取消"，和左上角"返回"功能重复；点左上角"返回"直接弹回手环应用主页，而不是退回上一级联系人列表；"通话"和"短信"两个按钮贴得太近；选卡页有"卡1/卡2"徽标、联系人页却是纯文字，两页不像一套 UI。
+
+**修法**：
+- 删掉 `.pcancel` 按钮及其样式，快捷短语页底部同样重复的"‹ 换个联系人"一并去掉；
+- `goBack()` 改为逐级退回：`action` / `phrase` → 联系人列表；双卡待选状态下联系人列表 → 选卡页；其余才 `router.back()` 退出；
+- "通话 / 短信"间距 6px → 12px，按钮 34px → 36px 高、76% → 84% 宽；
+- 字号层级对齐列表页：标题 16 → 15、号码 11 → 10、按钮 14 → 13；
+- 联系人行补序号徽标（`1 / 2 / 3`），与选卡页"卡 1 / 卡 2"同款式。
+
+## 二、蜂窝信号强度（`StatusCollector.kt`）
+
+**现象**：手环上蜂窝格数很少到 4/4，也从来没显示过 dBm 数值。
+
+**实测证据**（小米 15S Pro / HyperOS，同一时刻同一张卡）：
+
+```
+mSignalStrength=SignalStrength:{... mNr=CellSignalStrengthNr:{
+  ssRsrp = -77   ssRsrq = -11   ssSinr = 23
+  miuiLevel = 4  level = 3  ...}}
+```
+
+而应用上报的是 `"level":3,"dbm":-999`。两个独立问题：
+
+1. **格数偏低**：HyperOS 把 AOSP `CellSignalStrengthNr.level` 的阈值调严了，`-77 dBm` 这种优秀信号只给 3 格；系统状态栏用的是自家的 `miuiLevel=4`。直接用 AOSP level 必然和用户看到的格子对不上。
+2. **dBm 恒 -999**：原代码反射的是 `SignalStrength.getCellSignalStrength()`（单数，hidden API），系统直接拦掉，永远取不到值，手环端 `dbm > -200` 过滤后就什么都不显示。
+
+**修法**：
+- 改调公开 API `SignalStrength.getCellSignalStrengths()`（API 29+，返回 `List<CellSignalStrength>`），取第一个 `dbm > -200` 的项；
+- 用 dBm 自算格数（RSRP 口径：`≥-85` 四格、`≥-95` 三格、`≥-105` 两格、`≥-115` 一格、更低为 0），取不到 dBm 时才回退 `ss.level`。
+
+**验证状态**：
+
+- 装机实测同一张卡由 `"level":3,"dbm":-999` 变为 `"level":4,"dbm":-77`，与系统状态栏满格一致。
+- 手环 RPK 构建通过（71,945 B，versionCode 40）；手机 release APK 构建通过（223,120 B，versionCode 55）。
