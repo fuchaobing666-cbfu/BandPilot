@@ -160,12 +160,6 @@ class MainActivity : Activity() {
             "cellular" to "蜂窝数据"
         )
         private val BUTTON_ITEMS = listOf(
-            "media_down" to "媒体 −",
-            "media_up" to "媒体 ＋",
-            "ring_down" to "铃声 −",
-            "ring_up" to "铃声 ＋",
-            "bright_down" to "亮度 −",
-            "bright_up" to "亮度 ＋",
             "airplane" to "飞行模式",
             "torch" to "手电筒",
             "hotspot" to "热点",

@@ -1,7 +1,7 @@
 <template>
   <scrollview class="page" scroll-direction="vertical" show-scrollbar="false" ontouchstart="onPageTouchStart" ontouchmove="onPageTouchMove" ontouchend="onPageTouchEnd">
     <div class="inner">
-    <div class="mainwrap" if="{{ !gestureMode }}">
+    <div class="mainwrap" if="{{ !gestureMode && !ctlOpen }}">
     <div class="recwrap" if="{{ recording }}">
       <div class="recpill" onclick="stopRecord">
         <div class="recdot"></div>
@@ -32,26 +32,26 @@
         <div class="bar"><div class="fill" style="width: {{ batteryWidth }}; background-color: {{ batteryColor }};"></div></div>
       </div>
 
-      <div class="tile" if="{{ showMusic }}" style="width: {{ tileWidth }};">
+      <div class="tile" if="{{ showMusic }}" style="width: {{ tileWidth }};" onclick="openCtl('media')">
         <div class="trow">
-          <text class="tlabel">媒体</text>
+          <text class="tlabel">媒体 ›</text>
           <text class="tvalue">{{ musicText }}</text>
         </div>
         <div class="bar"><div class="fill" style="width: {{ musicWidth }}; background-color: #85b7eb;"></div></div>
       </div>
 
-      <div class="tile" if="{{ showRing }}" style="width: {{ tileWidth }};">
+      <div class="tile" if="{{ showRing }}" style="width: {{ tileWidth }};" onclick="openCtl('ring')">
         <div class="trow">
-          <text class="tlabel">铃声</text>
+          <text class="tlabel">铃声 ›</text>
           <text class="tvalue">{{ ringText }}</text>
         </div>
         <div class="bar"><div class="fill" style="width: {{ ringWidth }}; background-color: #fac775;"></div></div>
       </div>
 
-      <div class="tile" if="{{ showBrightness }}" style="width: {{ tileWidth }};">
+      <div class="tile" if="{{ showBrightness }}" style="width: {{ tileWidth }};" onclick="openCtl('bright')">
         <div class="trow">
-          <text class="tlabel">亮度</text>
-          <text class="tvalue">{{ brightnessText }}</text>
+          <text class="tlabel">亮度 ›</text>
+          <text class="tvalue small">{{ brightnessText }}</text>
         </div>
         <div class="bar"><div class="fill" style="width: {{ brightnessWidth }}; background-color: #9fe1cb;"></div></div>
       </div>
@@ -66,11 +66,11 @@
       <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};" onclick="cmdData">
         <div class="trow">
           <text class="tlabel">蜂窝数据</text>
-          <text class="tvalue small">{{ dataStateText }}</text>
+          <text class="tvalue small">{{ dataRightText }}</text>
         </div>
-        <text class="simline" if="{{ sim1 }}">{{ sim1 }}</text>
-        <text class="simline" if="{{ sim2 }}">{{ sim2 }}</text>
-        <text class="simline" if="{{ !sim1 }}">{{ simEmpty }}</text>
+        <text class="simline" if="{{ dataOn && sim1 }}">{{ sim1 }}</text>
+        <text class="simline" if="{{ dataOn && sim2 }}">{{ sim2 }}</text>
+        <text class="simline" if="{{ dataOn && !sim1 }}">{{ simEmpty }}</text>
       </div>
     </div>
 
@@ -89,12 +89,6 @@
     </div>
 
     <div class="grid">
-      <text class="btn" if="{{ showMediaDown }}" style="width: {{ btnWidth }};" onclick="cmdMediaDown">媒体 −</text>
-      <text class="btn" if="{{ showMediaUp }}" style="width: {{ btnWidth }};" onclick="cmdMediaUp">媒体 ＋</text>
-      <text class="btn" if="{{ showRingDown }}" style="width: {{ btnWidth }};" onclick="cmdRingDown">铃声 −</text>
-      <text class="btn" if="{{ showRingUp }}" style="width: {{ btnWidth }};" onclick="cmdRingUp">铃声 ＋</text>
-      <text class="btn" if="{{ showBrightDown }}" style="width: {{ btnWidth }};" onclick="cmdBrightnessDown">亮度 −</text>
-      <text class="btn" if="{{ showBrightUp }}" style="width: {{ btnWidth }};" onclick="cmdBrightnessUp">亮度 ＋</text>
       <text class="btn" if="{{ showAirplane }}" style="width: {{ btnWidth }}; background-color: {{ airplaneColor }};" onclick="cmdAirplane">飞行</text>
       <text class="btn" if="{{ showTorch }}" style="width: {{ btnWidth }}; background-color: {{ torchColor }};" onclick="cmdTorch">手电</text>
       <text class="btn" if="{{ showHotspot }}" style="width: {{ btnWidth }}; background-color: {{ hotspotColor }};" onclick="cmdHotspot">热点</text>
@@ -183,6 +177,18 @@
         <text class="gscalib" onclick="startCalib">校准屏幕 {{ padW }}×{{ padTouchH }}</text>
       </div>
     </div>
+    <div class="ctlwrap" if="{{ ctlOpen }}">
+      <div class="ctlhead">
+        <text class="ctlback" onclick="closeCtl">‹ 返回</text>
+        <text class="ctltitle">{{ ctlTitle }}</text>
+      </div>
+      <text class="ctlvalue" style="color: {{ ctlAccent }};">{{ ctlValueText }}</text>
+      <div class="ctlcol">
+        <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlDown">－</text>
+        <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlUp">＋</text>
+      </div>
+      <text class="ctltip">{{ ctlTip }}</text>
+    </div>
     </div>
   </scrollview>
 </template>
@@ -193,10 +199,10 @@ import router from '@system.router'
 import prompt from '@system.prompt'
 
 const DEFAULT_STATUS = ['battery', 'screen', 'music', 'ring', 'brightness', 'wifi', 'cellular']
+// 媒体/铃声/亮度加减已收进卡片二级页，不再参与"按钮显示"配置
 const DEFAULT_BUTTONS = [
-  'media_down', 'media_up', 'ring_down', 'ring_up',
-  'bright_down', 'bright_up', 'airplane', 'torch',
-  'hotspot', 'screen', 'screenshot', 'record', 'gesture', 'apps'
+  'airplane', 'torch', 'hotspot', 'screen',
+  'screenshot', 'record', 'gesture', 'apps'
 ]
 const LOOP_COUNTS = [0, 5, 10, 20, 30, 50, 100]
 // 手环逻辑坐标基准：designWidth=168，高度按竖屏手环常见比例(约1.9)估算。
@@ -272,6 +278,8 @@ export default {
     recordSeconds: 0,
     gestureMode: false,
     gestureSettings: false,
+    // 卡片二级页：'' 关闭 / 'media' / 'ring' / 'bright'
+    ctlKind: '',
     lastSwipeAt: 0,
     // 操作方式：gesture=整页滑动复刻；click=十字方向键固定滑动
     opMode: 'gesture',
@@ -797,6 +805,27 @@ export default {
   cmdRingDown() { this.send('volume_ring_down', this.hintVolume('ring', -1)) },
   cmdBrightnessUp() { this.send('brightness_up', this.hintBrightness(1)) },
   cmdBrightnessDown() { this.send('brightness_down', this.hintBrightness(-1)) },
+
+  // ---- 卡片二级页：媒体 / 铃声 / 亮度 ----
+  openCtl(kind) {
+    this.ctlKind = kind
+    this.lastResult = ''
+    // 进页先拉一次，避免停在旧值上加减
+    this.conn.send('cmd', { action: 'get_status' }).catch(() => {})
+  },
+  closeCtl() {
+    this.ctlKind = ''
+  },
+  ctlDown() {
+    if (this.ctlKind === 'media') this.cmdMediaDown()
+    else if (this.ctlKind === 'ring') this.cmdRingDown()
+    else if (this.ctlKind === 'bright') this.cmdBrightnessDown()
+  },
+  ctlUp() {
+    if (this.ctlKind === 'media') this.cmdMediaUp()
+    else if (this.ctlKind === 'ring') this.cmdRingUp()
+    else if (this.ctlKind === 'bright') this.cmdBrightnessUp()
+  },
   cmdAirplane() { this.send('toggle_airplane', '切换飞行模式…') },
   cmdTorch() { this.send('toggle_torch', '切换手电…') },
   cmdHotspot() { this.send('toggle_hotspot', '切换热点…') },
@@ -1159,12 +1188,6 @@ export default {
     showWifiStatus() { return this.cfgStatus.indexOf('wifi') >= 0 },
     showScreenStatus() { return this.cfgStatus.indexOf('screen') >= 0 },
     showCellular() { return this.cfgStatus.indexOf('cellular') >= 0 },
-    showMediaDown() { return this.cfgButtons.indexOf('media_down') >= 0 },
-    showMediaUp() { return this.cfgButtons.indexOf('media_up') >= 0 },
-    showRingDown() { return this.cfgButtons.indexOf('ring_down') >= 0 },
-    showRingUp() { return this.cfgButtons.indexOf('ring_up') >= 0 },
-    showBrightDown() { return this.cfgButtons.indexOf('bright_down') >= 0 },
-    showBrightUp() { return this.cfgButtons.indexOf('bright_up') >= 0 },
     showAirplane() { return this.cfgButtons.indexOf('airplane') >= 0 },
     showTorch() { return this.cfgButtons.indexOf('torch') >= 0 },
     showHotspot() { return this.cfgButtons.indexOf('hotspot') >= 0 },
@@ -1283,8 +1306,13 @@ export default {
       if (!this.screenKnown) return ''
       return this.screenOn ? '亮屏' : '息屏'
     },
-    dataStateText() {
-      return this.dataOn ? '数据开' : '数据关'
+    // 与 WiFi 同口径：底色表达开关，右侧只放识别信息，不再重复"数据开/数据关"
+    dataRightText() {
+      if (!this.dataOn) return '已关闭'
+      if (this.sims.length >= 2) return '双卡'
+      const s = this.sims[0]
+      if (!s) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
+      return (s.carrier || '').slice(0, 6)
     },
     sim1() {
       const s = this.sims[0]
@@ -1305,6 +1333,29 @@ export default {
     simEmpty() {
       if (this.cellError === 'no-permission') return '需电话权限'
       return '无 SIM 卡'
+    },
+    // ---- 卡片二级页 ----
+    ctlOpen() { return !!this.ctlKind },
+    ctlTitle() {
+      if (this.ctlKind === 'media') return '媒体音量'
+      if (this.ctlKind === 'ring') return '铃声音量'
+      if (this.ctlKind === 'bright') return '亮度'
+      return ''
+    },
+    ctlValueText() {
+      if (this.ctlKind === 'media') return this.musicText
+      if (this.ctlKind === 'ring') return this.ringText
+      if (this.ctlKind === 'bright') return this.brightnessText
+      return ''
+    },
+    ctlAccent() {
+      if (this.ctlKind === 'media') return '#85b7eb'
+      if (this.ctlKind === 'ring') return '#fac775'
+      return '#9fe1cb'
+    },
+    ctlTip() {
+      if (this.ctlKind === 'bright') return '点一下调一档 · 亮度会跟着变'
+      return '点一下调一档'
     },
     statusText() {
       if (this.lastResult) return this.lastResult
@@ -1589,6 +1640,65 @@ export default {
   border-width: 1px;
   border-color: rgba(127, 224, 208, 0.22);
   border-radius: 12px;
+}
+
+/* ---- 媒体 / 铃声 / 亮度 卡片二级页 ---- */
+.ctlwrap {
+  width: 100%;
+  flex-direction: column;
+  padding: 2px 0 4px 0;
+}
+
+.ctlhead {
+  width: 100%;
+  height: 30px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ctlback {
+  font-size: 12px;
+  color: #8ab4ff;
+  padding: 4px 4px;
+}
+
+.ctltitle {
+  font-size: 13px;
+  color: #e8f2f7;
+  font-weight: bold;
+}
+
+.ctlvalue {
+  font-size: 26px;
+  font-weight: bold;
+  text-align: center;
+  margin-top: 4px;
+  margin-bottom: 8px;
+}
+
+.ctlcol {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ctlbtn {
+  width: 84%;
+  height: 48px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border-width: 1px;
+  background-color: rgba(255, 255, 255, 0.07);
+  color: #f3f8fb;
+  font-size: 21px;
+  text-align: center;
+}
+
+.ctltip {
+  font-size: 10px;
+  color: #7f94a3;
+  text-align: center;
 }
 
 .ghead {
