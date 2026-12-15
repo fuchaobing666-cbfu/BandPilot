@@ -215,7 +215,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.4'
+const APP_VER = '1.0.5'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -658,7 +658,6 @@ export default {
     this.torch = !!msg.torch
     this.hotspot = !!msg.hotspot
     this.wifiOn = (typeof wifi.on === 'boolean') ? wifi.on : !!msg.wifiOn
-    this.dataOn = !!msg.dataOn
     this.btOn = !!msg.btOn
     this.screenKnown = false
     if (typeof msg.screenOn === 'boolean') {
@@ -670,6 +669,8 @@ export default {
     this.sims = Array.isArray(cell.sims) ? cell.sims : []
     this.simCount = typeof cell.count === 'number' ? cell.count : this.sims.length
     this.dataSub = typeof cell.dataSub === 'number' ? cell.dataSub : -1
+    // 开关态以 cellular 段为准（比顶层更可靠），顶层只是旧字段兜底
+    this.dataOn = (typeof cell.dataOn === 'boolean') ? cell.dataOn : !!msg.dataOn
     this.cellError = cell.error || ''
   },
 
@@ -841,7 +842,8 @@ export default {
   pickDataCard(i) {
     const s = this.sims[i]
     if (!s) return
-    const no = this.slotNo(s, i)
+    // 手机端 slot 已是 1 起；这里不能用 computed 当函数调，直接取值
+    const no = s.slot || (i + 1)
     const isDefault = s.subId && s.subId === this.dataSub
     const active = this.dataOn && isDefault
     let hint
@@ -1277,8 +1279,7 @@ export default {
     musicStateText() {
       if (!this.musicGranted) return '待授权'
       if (this.musicActive) return this.musicPlaying ? '播放中' : '已暂停'
-      if (this.musicTarget) return '未在跑'
-      return '空闲'
+      return '未在播放'
     },
     musicAppName() {
       if (this.musicActive && this.musicApp) return this.musicApp
@@ -1287,8 +1288,7 @@ export default {
     },
     musicTitleText() {
       if (this.musicActive) return this.clip(this.musicTitle || '未知曲目', 16)
-      if (this.musicTarget) return '点播放叫它起来'
-      return '没有应用在播放'
+      return ''
     },
     musicArtistText() {
       if (!this.musicActive) return ''
@@ -1332,37 +1332,43 @@ export default {
       if (this.sims.length >= 2) {
         // 双卡时这行回答"现在走哪张卡上网"，比单纯写"双卡"有用
         const idx = this.sims.findIndex((s) => s && s.subId && s.subId === this.dataSub)
-        return idx >= 0 ? '卡' + this.slotNo(this.sims[idx], idx) + ' 上网' : '双卡'
+        if (idx >= 0) return '卡' + (this.sims[idx].slot || idx + 1) + ' 上网'
+        return '双卡'
       }
       const s = this.sims[0]
       if (!s) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
       return (s.carrier || '').slice(0, 6)
     },
-    /** 手机端给的 slot 是 0 起；显示一律 1 起，别让 `0 || 1` 把卡2 说成卡1 */
-    slotNo(s, i) {
-      return (typeof s.slot === 'number' ? s.slot : i) + 1
-    },
-    /** 一行放得下才看得懂：卡号 + 运营商 + 信号格，dBm 属于次要信息，不上卡面 */
-    simText(i) {
-      const s = this.sims[i]
+    /**
+     * 卡号一律用手机端给的 slot（collectCellular 里是 simSlotIndex + 1，已经 1 起）。
+     * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法，各写各的。
+     */
+    sim1() {
+      const s = this.sims[0]
       if (!s) return ''
-      const carrier = (s.carrier || '').slice(0, 4)
       const lv = (typeof s.level === 'number' && s.level >= 0) ? s.level + '/4' : '--'
-      return '卡' + this.slotNo(s, i) + ' ' + carrier + ' ' + lv
+      return '卡' + (s.slot || 1) + ' ' + (s.carrier || '').slice(0, 4) + ' ' + lv
     },
-    sim1() { return this.simText(0) },
-    sim2() { return this.simText(1) },
+    sim2() {
+      const s = this.sims[1]
+      if (!s) return ''
+      const lv = (typeof s.level === 'number' && s.level >= 0) ? s.level + '/4' : '--'
+      return '卡' + (s.slot || 2) + ' ' + (s.carrier || '').slice(0, 4) + ' ' + lv
+    },
     simEmpty() {
       if (this.cellError === 'no-permission') return '需电话权限'
       return '无 SIM 卡'
     },
-    /** 当前承载流量的那张卡高亮；拿不到 dataSub（旧手机端 / 无权限）时退化成普通行 */
-    sim1Class() { return this.isDataCard(0) ? 'simline on' : 'simline' },
-    sim2Class() { return this.isDataCard(1) ? 'simline on' : 'simline' },
-    isDataCard(i) {
-      const s = this.sims[i]
-      if (!s || !s.subId || !this.dataOn) return false
-      return s.subId === this.dataSub
+    /** 当前承载流量的那张卡高亮；拿不到 dataSub（无权限）时退化成普通行 */
+    sim1Class() {
+      const s = this.sims[0]
+      const on = !!(s && s.subId && this.dataOn && s.subId === this.dataSub)
+      return on ? 'simline on' : 'simline'
+    },
+    sim2Class() {
+      const s = this.sims[1]
+      const on = !!(s && s.subId && this.dataOn && s.subId === this.dataSub)
+      return on ? 'simline on' : 'simline'
     },
     // ---- 卡片二级页 ----
     ctlOpen() { return !!this.ctlKind },
@@ -1604,16 +1610,16 @@ export default {
   border-radius: 10px;
   margin-bottom: 5px;
   flex-direction: column;
-  padding: 6px 0 7px 0;
+  padding: 6px 8px 7px 8px;
 }
 
-/* 标题行：左名字、右状态，一行放下；高度写死避免 flex 里被压成 0 */
+/* 标题行：左名字、右状态，一行放下；宽度撑满，否则 space-between 会把右侧文字挤成 0 宽 */
 .crow {
+  width: 100%;
   height: 20px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  padding: 0 8px;
 }
 
 .clabel {
@@ -1630,11 +1636,11 @@ export default {
 
 /* 每张卡一行，整行可点（切换上网卡） */
 .simline {
+  width: 100%;
   font-size: 11px;
   color: #93a7b5;
   height: 20px;
   line-height: 20px;
-  padding: 0 8px;
   margin-top: 2px;
 }
 

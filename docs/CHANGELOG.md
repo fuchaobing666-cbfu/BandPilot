@@ -1167,7 +1167,7 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
 
 - 根因：`.celltile` 写死 `height: 68px`，里面是"标题行 + 两张卡各一行"，而每行文本是 `卡1 中国广电 · 3/4 · -95dBm` 这种 20 字，11px 字号在 168 逻辑宽里必然折行，超出部分被裁掉 —— 所以看到的既挤又乱，SIM 行还被挤出可视区，点不到（这就是"手环上切换不了上网卡"的直接原因，`pickDataCard` 逻辑本身没问题）。
 - 改法：卡片高度改成自适应（`padding: 6px 0 7px`），标题行换成 `crow` 单行左右布局（左「蜂窝」右状态），两张卡各占一行 `height:20px` 且整行可点；卡面只留 `卡N 运营商 信号格`，**dBm 不再上卡面**（次要标签，需要时看手机端）。
-- 顺带修掉卡号错乱：手机端给的是 0 起的 `slot`，手环端原来写 `s.slot || 1` / `s.slot || 2`，第二张卡（slot=1）会被说成「卡1」。统一走 `slotNo(s, i)` 补 1，`dataRightText` / `simText` / `pickDataCard` 全部改用它。
+- 顺带修掉卡号错乱：`collectCellular()` 下发的 `slot = info.simSlotIndex + 1`（**已是 1 起**），旧代码 `s.slot || 1` 本身没问题；真正的错乱来自上一轮误判成 0 起又多加了 1，已改回直接用 `s.slot`。
 
 ## 二、音量 / 亮度：弹出的数字和卡片不一致
 
@@ -1191,3 +1191,35 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
 - 手机构建：`1.0.5 / 59`，223,664 B，装机后 `dumpsys` 版本号一致，双卡状态正常下发、手环回执 `btn=8|st=7`；
 - 蜂窝卡新版式按三态出图对照：`docs/手环蜂窝卡改版.png`（脚本 `docs/draw-cellcard.ps1`）；
 - 未验证：手环上的实际点击（表在用户手上），装机后需确认点卡 2 是否弹出「切卡2上网…」并真的切过去。
+
+# 2026-12-15 · 手环 1.0.5（44）：修 1.0.4 装机后蜂窝卡两行全部消失
+
+> 手环包 `/sdcard/Download/BandPilot-band-1.0.5.rpk`（72,886 B），手机端不变（1.0.5 / 59，`collectCellular` 未动）。
+
+## 现象
+
+装 1.0.4 后真机截图：蜂窝卡只剩「蜂窝」两个字，右侧状态和「卡1 / 卡2」两行全没了，卡片高度塌到只够一行；同一帧 WiFi 卡 `Xiaomi_Damai 4/4`、铃声 60% / 亮度 43% 都正常。
+
+## 根因（我上一轮引入的，不是数据问题）
+
+`sim1()` / `sim2()` 里写了 `this.slotNo(s, i)`，`sim1Class()` 里写了 `this.isDataCard(0)` —— **Vela 的 computed 每个方法都被包装成 getter，`this.xxx()` 是"先取 this.xxx 的值再调用"**，取到的不是函数 → 抛异常 → 整棵子树渲染中断。所以不是 sims 为空，而是蜂窝卡里除 `.crow` 之外的东西全没渲染出来（点击也一并失效，因为 `pickDataCard` 里调了同一个 helper）。
+
+手机端日志同时给出反证：`12-15 18:47:06.785 I BandBridge: cellular sims=2 dataSub=1 dataOn=true`，数据两条卡完整到达。
+
+另一个真错：上一轮把 slot 当成 0 起又 +1，卡号会整体偏 1；`collectCellular` 里其实是 `info.simSlotIndex + 1`，本来 1 起。
+
+## 改法
+
+- `slotNo` / `simText` / `isDataCard` 三个跨 computed 调用的 helper 全部删除，逻辑内联进 `dataRightText` / `sim1` / `sim2` / `sim1Class` / `sim2Class` / `pickDataCard`（`pickDataCard` 在 methods 区，本来就能调 methods）。
+- 卡号直接用手机端给的 `s.slot`（1 起）。
+- `.crow` 补 `width: 100%`；`.celltile` 改用左右 padding（`6px 8px 7px`），`.simline` 去掉自身左右 padding —— 避免 `space-between` 在宽度塌陷时把右侧文字挤成 0 宽。
+- `this.dataOn` 改从 `cellular.dataOn` 取（顶层只是兜底），开关色和「已关闭」判断不再依赖可能缺失的顶层字段。
+- 音乐卡：`未在跑 / 点播放叫它起来 / 没有应用在播放` 三种说法收敛成一句「未在播放」，副标题只在真在播时显示曲名。
+- `AGENTS.md` 新增第 7 节「Vela 写法红线」，把这条坑写死。
+
+## 验证
+
+- 手环构建 `1.0.5 / 44`，72,886 B，`prebuild` 日志 `APP_VER -> 1.0.5`；
+- 手机端日志 `cellular sims=2 dataSub=1 dataOn=true`，两卡数据完整（反证渲染层问题）；
+- 已推 `/sdcard/Download/BandPilot-band-1.0.5.rpk`；
+- 待用户装包确认：卡1 / 卡2 两行是否都在、当前上网卡是否高亮、点卡 2 是否切过去。

@@ -60,3 +60,8 @@ adb push quickapp/dist/com.example.bandbridge.debug.<版本>.rpk /sdcard/Downloa
 - 手环端：`quickapp/src/pages/index/index.ux`（首页 / 手势 / 二级页，一个文件容纳模板+逻辑+样式）、`phone.ux`（通讯）、`about.ux`（个人设置）
 - 协议 tag：`status`、`config`、`apps`、`loop`、`record`、`music`、`callcfg`、`cmd`；新增类型必须同步两端 + CHANGELOG。
 - 目录与入库边界见 `docs/REPOSITORY-RULES.md`。
+
+## 7. Vela 写法红线（踩过的坑）
+
+- **computed 之间只能读值，不能当函数调用。** `computed` 里每个方法都被包装成 getter：`this.sim1()` 实际是先取 `this.sim1` 的值再调用，值不是函数 → 抛异常 → **整个子树渲染中断**（症状：卡片只剩标题，下面几行和右侧文字全消失）。需要共用逻辑就各自内联，或把 helper 放 `methods`（`methods` 里可以互相调用）。
+- 同类症状排查顺序：卡片塌陷只剩一行 → 先怀疑 computed 炸了，再怀疑数据没到（看手机端日志 `cellular sims=N`）。
