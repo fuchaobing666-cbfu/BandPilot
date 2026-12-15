@@ -121,6 +121,8 @@ class MainActivity : Activity() {
         private const val KEY_PRIVACY_AGREED = "privacy_agreed_v1"
         private const val KEY_MUSIC_CARD = "music_card_enabled"
         private const val KEY_MUSIC_APPS = "music_apps"
+        /** 用户点过「稍后」的版本号：同版本不再自动弹，手动点「检查更新」还能看到 */
+        private const val KEY_SKIP_UPDATE = "skip_update_version"
         private const val MAX_CALL_CONTACTS = 12
         private const val MAX_CALL_PHRASES = 8
 
@@ -201,6 +203,8 @@ class MainActivity : Activity() {
     private lateinit var consoleStartBtn: TextView
     private lateinit var consoleCopyBtn: TextView
     private var consoleCapturing = false
+    /** 「检查更新」行右侧那段提示文字，检查完要回写 */
+    private var updateHintView: TextView? = null
     private var favoritePackages = mutableListOf<String>()
     private var launchableApps: List<AppEntry> = emptyList()
     private var columns = 2
@@ -390,6 +394,8 @@ class MainActivity : Activity() {
         }, 1500)
         // 通讯配置同样主动推一版，手环首页的「通讯」按钮靠它决定显不显示
         mainHandler.postDelayed({ pushCallCfgToBand() }, 1800)
+        // 版本检查放最后：避开首次引导和配置下发，真有新版才弹窗，没网就静默
+        mainHandler.postDelayed({ checkUpdate(manual = false) }, 3500)
     }
 
     // ---------- 首次启动：隐私政策与免责声明 ----------
@@ -2171,6 +2177,10 @@ class MainActivity : Activity() {
         about.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), match())
         about.addView(infoRow("手环版本", BridgeService.bandVer.ifBlank { "未上报（手环没连）" }), match())
         about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), match())
+        // 版本检查结果写回这一行右侧，和下面几行的「›」风格一致
+        val updateRow = tapRow("检查更新", "检查 ›") { checkUpdate(manual = true) }
+        updateHintView = updateRow.getChildAt(1) as? TextView
+        about.addView(updateRow, match())
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
         about.addView(tapRow("开放源代码许可", "致谢 ›") { showLicenses() }, match())
@@ -2229,15 +2239,73 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun openRepo() {
-        try {
-            startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/fuchaobing666-cbfu/BandPilot"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // ---------- 版本检查（非强制） ----------
+    /**
+     * @param manual 手动点「检查更新」时为 true：会 toast 结果、忽略「稍后」记忆。
+     * 自动检查只在真有新版本时弹一次窗，弹过（用户点了稍后）就不再打扰。
+     */
+    private fun checkUpdate(manual: Boolean) {
+        if (manual) {
+            updateHintView?.text = "检查中…"
+            toast("正在检查更新")
+        }
+        UpdateChecker.fetch { info ->
+            if (info == null) {
+                if (manual) {
+                    updateHintView?.text = "检查失败 ›"
+                    toast("网络不可用，稍后再试")
+                }
+                return@fetch
+            }
+            val hasNew = UpdateChecker.isNewer(info.version, BuildConfig.VERSION_NAME)
+            updateHintView?.text = if (hasNew) "v${info.version} 可更新 ›" else "已是最新 ›"
+            if (!hasNew) {
+                if (manual) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
+                return@fetch
+            }
+            if (!manual && prefs.getString(KEY_SKIP_UPDATE, "") == info.version) return@fetch
+            showUpdateDialog(info)
+        }
+    }
+
+    private fun showUpdateDialog(info: UpdateChecker.Latest) {
+        val notes = UpdateChecker.plainNotes(info.notes).ifBlank { "这个版本没有写更新说明。" }
+        val body = buildString {
+            append("当前 ")
+            append(BuildConfig.VERSION_NAME)
+            append(" → 最新 ")
+            append(info.version)
+            append("\n\n")
+            append(notes)
+            append("\n\nAndroid 包直接装；手环 rpk 用 AstroBox 装，两边版本要一致。")
+            append("非强制更新，可以先用着。")
+        }
+        showGlassDialog(
+            "发现新版本 ${info.version}",
+            body,
+            listOf(
+                "去下载" to {
+                    prefs.edit().putString(KEY_SKIP_UPDATE, info.version).apply()
+                    openUrl(info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
+                },
+                "稍后" to {
+                    prefs.edit().putString(KEY_SKIP_UPDATE, info.version).apply()
+                    updateHintView?.text = "v${info.version} 可更新 ›"
+                }
             )
+        )
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             toast("没有能打开链接的浏览器")
         }
+    }
+
+    private fun openRepo() {
+        openUrl("https://github.com/fuchaobing666-cbfu/BandPilot")
     }
 
     private fun showFeedback() {
