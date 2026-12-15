@@ -67,6 +67,7 @@ object UpdateChecker {
                         apkUrl = apk,
                         bandUrl = rpk
                     )
+                    AppLog.i(TAG, "update check ok latest=$version")
                 } else {
                     AppLog.w(TAG, "update check http ${conn.responseCode}")
                 }

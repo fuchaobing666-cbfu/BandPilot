@@ -2245,6 +2245,7 @@ class MainActivity : Activity() {
      * 自动检查只在真有新版本时弹一次窗，弹过（用户点了稍后）就不再打扰。
      */
     private fun checkUpdate(manual: Boolean) {
+        AppLog.i("BandBridge", "checkUpdate manual=$manual current=${BuildConfig.VERSION_NAME}")
         if (manual) {
             updateHintView?.text = "检查中…"
             toast("正在检查更新")
