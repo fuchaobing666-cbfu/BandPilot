@@ -237,7 +237,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.7'
+const APP_VER = '1.0.8'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -827,8 +827,10 @@ export default {
     const max = (kind === 'music' ? this.musicMax : this.ringMax) || 15
     const label = kind === 'music' ? '媒体 ' : '铃声 '
     if (typeof this[key] !== 'number' || this[key] < 0) return label + '调整中…'
-    // 乐观推进本地缓存：连点时每次都基于上次预估值，后续状态推送会校准回真值
-    const next = clamp(this[key] + delta, 0, max)
+    // 每点一次走 10% 档位（手机端 VOL_STEP_RATIO 必须一致）：媒体流 150 档、铃声 15 档，
+    // 固定 ±1 会变成"媒体挪不动、铃声一跳一格"
+    const step = Math.max(1, Math.round(max * 0.1))
+    const next = clamp(this[key] + delta * step, 0, max)
     this[key] = next
     this.volHoldUntil = Date.now() + 900
     return label + Math.round(next * 100 / max) + '%'

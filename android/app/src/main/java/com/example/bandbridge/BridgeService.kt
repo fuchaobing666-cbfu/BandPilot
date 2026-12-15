@@ -68,6 +68,9 @@ class BridgeService : Service() {
     companion object {
         private const val TAG = "BandBridge"
 
+        /** 音量每点一次跳的比例；手环端 hintVolume 必须用同一个值，否则乐观值会和真值对不上 */
+        const val VOL_STEP_RATIO = 0.10f
+
         /**
          * 手环端自报的版本（diag 里的 ver=xxx）。
          * 手环读不到自己的 versionCode，只报 versionName，所以这里也只存 name；
@@ -1665,7 +1668,10 @@ class BridgeService : Service() {
 
             val current = am.getStreamVolume(stream)
             val max = am.getStreamMaxVolume(stream)
-            val next = (current + if (raise) 1 else -1).coerceIn(0, max)
+            // 步长按百分比而不是固定 1 档：HyperOS 的 STREAM_MUSIC 有 150 档、STREAM_RING 只有 15 档，
+            // 都 ±1 的话媒体一次 0.67%（点 150 下才走完）、铃声一次 6.7%（一跳一格），手感完全不是一回事。
+            val step = maxOf(1, Math.round(max * VOL_STEP_RATIO))
+            val next = (current + if (raise) step else -step).coerceIn(0, max)
 
             am.setStreamVolume(stream, next, AudioManager.FLAG_SHOW_UI)
             val label = if (stream == AudioManager.STREAM_MUSIC) "music" else "ring"

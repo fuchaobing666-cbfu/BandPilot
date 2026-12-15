@@ -1,8 +1,8 @@
 {
   "package": "com.example.bandbridge",
   "name": "腕舵",
-  "versionName": "1.0.7",
-  "versionCode": 46,
+  "versionName": "1.0.8",
+  "versionCode": 47,
   "minPlatformVersion": 1100,
   "icon": "/common/icon.png",
   "simulationVersion": "default",
@@ -43,6 +43,7 @@
     "backgroundColor": "#000000"
   }
 }
+
 
 
 
