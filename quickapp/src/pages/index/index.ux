@@ -64,9 +64,9 @@
       </div>
 
       <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};">
-        <div class="trow" onclick="cmdData">
-          <text class="tlabel">蜂窝数据</text>
-          <text class="tvalue small">{{ dataRightText }}</text>
+        <div class="crow" onclick="cmdData">
+          <text class="clabel">蜂窝</text>
+          <text class="cvalue">{{ dataRightText }}</text>
         </div>
         <text class="{{ sim1Class }}" if="{{ sim1 }}" onclick="pickDataCard(0)">{{ sim1 }}</text>
         <text class="{{ sim2Class }}" if="{{ sim2 }}" onclick="pickDataCard(1)">{{ sim2 }}</text>
@@ -187,7 +187,6 @@
         <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlDown">－</text>
         <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlUp">＋</text>
       </div>
-      <text class="ctltip">{{ ctlTip }}</text>
     </div>
     </div>
   </scrollview>
@@ -216,7 +215,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.0beta'
+const APP_VER = '1.0.4'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -785,6 +784,7 @@ export default {
   // ---- 控制命令 ----
   // 提示显示"操作后的值"而非增量：手环每 3 秒收一次状态推送，本地缓存够新；
   // 步长/clamp 与手机端 executeVolume/executeBrightness 一致，ack 回来再用真值二次校准。
+  // 口径：一律播百分比，和卡片、二级页大数字同一套，不再一个报档位一个报百分比。
   hintVolume(kind, delta) {
     const key = kind === 'music' ? 'music' : 'ring'
     const max = (kind === 'music' ? this.musicMax : this.ringMax) || 15
@@ -793,13 +793,14 @@ export default {
     // 乐观推进本地缓存：连点时每次都基于上次预估值，后续状态推送会校准回真值
     const next = clamp(this[key] + delta, 0, max)
     this[key] = next
-    return label + next
+    return label + Math.round(next * 100 / max) + '%'
   },
   hintBrightness(delta) {
     if (typeof this.brightness !== 'number' || this.brightness < 0) return '亮度 调整中…'
-    const next = clamp(this.brightness + delta * 30, 5, 255)
+    const max = this.brightnessMax > 0 ? this.brightnessMax : 255
+    const next = clamp(this.brightness + delta * 30, 5, max)
     this.brightness = next
-    return '亮度 ' + next
+    return '亮度 ' + Math.round(next * 100 / max) + '%'
   },
   cmdMediaUp() { this.send('volume_music_up', this.hintVolume('music', 1)) },
   cmdMediaDown() { this.send('volume_music_down', this.hintVolume('music', -1)) },
@@ -840,13 +841,13 @@ export default {
   pickDataCard(i) {
     const s = this.sims[i]
     if (!s) return
-    const slot = s.slot || (i + 1)
+    const no = this.slotNo(s, i)
     const isDefault = s.subId && s.subId === this.dataSub
     const active = this.dataOn && isDefault
     let hint
-    if (active) hint = '关闭卡' + slot + '数据…'
-    else if (isDefault) hint = '开启卡' + slot + '数据…'
-    else hint = '切卡' + slot + '上网…'
+    if (active) hint = '关闭卡' + no + '数据…'
+    else if (isDefault) hint = '开启卡' + no + '数据…'
+    else hint = '切卡' + no + '上网…'
     this.send('toggle_data', hint, { sub: s.subId })
   },
   cmdScreen() {
@@ -1330,29 +1331,27 @@ export default {
       if (!this.dataOn) return '已关闭'
       if (this.sims.length >= 2) {
         // 双卡时这行回答"现在走哪张卡上网"，比单纯写"双卡"有用
-        const act = this.sims.find((s) => s && s.subId && s.subId === this.dataSub)
-        return act ? '卡' + (act.slot || 1) + ' 上网' : '双卡'
+        const idx = this.sims.findIndex((s) => s && s.subId && s.subId === this.dataSub)
+        return idx >= 0 ? '卡' + this.slotNo(this.sims[idx], idx) + ' 上网' : '双卡'
       }
       const s = this.sims[0]
       if (!s) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
       return (s.carrier || '').slice(0, 6)
     },
-    sim1() {
-      const s = this.sims[0]
+    /** 手机端给的 slot 是 0 起；显示一律 1 起，别让 `0 || 1` 把卡2 说成卡1 */
+    slotNo(s, i) {
+      return (typeof s.slot === 'number' ? s.slot : i) + 1
+    },
+    /** 一行放得下才看得懂：卡号 + 运营商 + 信号格，dBm 属于次要信息，不上卡面 */
+    simText(i) {
+      const s = this.sims[i]
       if (!s) return ''
       const carrier = (s.carrier || '').slice(0, 4)
-      const lv = (typeof s.level === 'number' && s.level >= 0) ? (s.level + '/4') : '--'
-      const dbm = (typeof s.dbm === 'number' && s.dbm > -200) ? ' · ' + s.dbm + 'dBm' : ''
-      return '卡' + (s.slot || 1) + ' ' + carrier + ' · ' + lv + dbm
+      const lv = (typeof s.level === 'number' && s.level >= 0) ? s.level + '/4' : '--'
+      return '卡' + this.slotNo(s, i) + ' ' + carrier + ' ' + lv
     },
-    sim2() {
-      const s = this.sims[1]
-      if (!s) return ''
-      const carrier = (s.carrier || '').slice(0, 4)
-      const lv = (typeof s.level === 'number' && s.level >= 0) ? (s.level + '/4') : '--'
-      const dbm = (typeof s.dbm === 'number' && s.dbm > -200) ? ' · ' + s.dbm + 'dBm' : ''
-      return '卡' + (s.slot || 2) + ' ' + carrier + ' · ' + lv + dbm
-    },
+    sim1() { return this.simText(0) },
+    sim2() { return this.simText(1) },
     simEmpty() {
       if (this.cellError === 'no-permission') return '需电话权限'
       return '无 SIM 卡'
@@ -1383,10 +1382,6 @@ export default {
       if (this.ctlKind === 'media') return '#85b7eb'
       if (this.ctlKind === 'ring') return '#fac775'
       return '#9fe1cb'
-    },
-    ctlTip() {
-      if (this.ctlKind === 'bright') return '点一下调一档 · 亮度会跟着变'
-      return '点一下调一档'
     },
     statusText() {
       if (this.lastResult) return this.lastResult
@@ -1602,20 +1597,41 @@ export default {
   justify-content: space-between;
 }
 
+/* 高度自适应：双卡时是三行（标题 + 两张卡），写死高度会把文字挤出卡片 */
 .celltile {
   width: 100%;
-  height: 68px;
   background-color: rgba(255, 255, 255, 0.06);
   border-radius: 10px;
   margin-bottom: 5px;
   flex-direction: column;
-  justify-content: center;
+  padding: 6px 0 7px 0;
 }
 
+/* 标题行：左名字、右状态，一行放下 */
+.crow {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 8px;
+}
+
+.clabel {
+  font-size: 12px;
+  color: #7f94a3;
+}
+
+.cvalue {
+  font-size: 12px;
+  color: #d6e4ec;
+}
+
+/* 每张卡一行，整行可点（切换上网卡） */
 .simline {
   font-size: 11px;
   color: #93a7b5;
-  padding: 0 7px;
+  height: 20px;
+  line-height: 20px;
+  padding: 0 8px;
   margin-top: 2px;
 }
 
@@ -1730,12 +1746,6 @@ export default {
   background-color: rgba(255, 255, 255, 0.07);
   color: #f3f8fb;
   font-size: 21px;
-  text-align: center;
-}
-
-.ctltip {
-  font-size: 10px;
-  color: #7f94a3;
   text-align: center;
 }
 

@@ -1158,3 +1158,36 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
 - 真机（1.0.4 / 58）装机：头部、设置页、显示页、调试页逐屏截图复核，无空标题、无错位；
 - 点「保存并同步到手环」：`config saved: buttons=["airplane","torch","hotspot","screen","screenshot","record","gesture","apps"]`（8 个，无兼容键），手环回执 `cfg|...|btn=8|st=7`，推送正常；
 - 版本检查：latest 已回到 1.0.4，与本地相同 → 「已是最新」，不弹窗。
+
+# 2026-12-15 · 1.0.5（59）+ 手环 1.0.4（43）：蜂窝卡重排、音量亮度口径统一、规则入仓
+
+> 手环包 1.0.4 / 43 已推 `/sdcard/Download/BandPilot-band-1.0.4.rpk`，用 AstroBox 装；手机 1.0.5 / 59 已在主机上。
+
+## 一、蜂窝卡：双卡被挤成一团（真机复现，布局问题）
+
+- 根因：`.celltile` 写死 `height: 68px`，里面是"标题行 + 两张卡各一行"，而每行文本是 `卡1 中国广电 · 3/4 · -95dBm` 这种 20 字，11px 字号在 168 逻辑宽里必然折行，超出部分被裁掉 —— 所以看到的既挤又乱，SIM 行还被挤出可视区，点不到（这就是"手环上切换不了上网卡"的直接原因，`pickDataCard` 逻辑本身没问题）。
+- 改法：卡片高度改成自适应（`padding: 6px 0 7px`），标题行换成 `crow` 单行左右布局（左「蜂窝」右状态），两张卡各占一行 `height:20px` 且整行可点；卡面只留 `卡N 运营商 信号格`，**dBm 不再上卡面**（次要标签，需要时看手机端）。
+- 顺带修掉卡号错乱：手机端给的是 0 起的 `slot`，手环端原来写 `s.slot || 1` / `s.slot || 2`，第二张卡（slot=1）会被说成「卡1」。统一走 `slotNo(s, i)` 补 1，`dataRightText` / `simText` / `pickDataCard` 全部改用它。
+
+## 二、音量 / 亮度：弹出的数字和卡片不一致
+
+- 根因：卡片和二级页大数字按百分比算（`music*100/musicMax`），而调节时的提示直接拼原始档位（`媒体 8`、`亮度 120`）—— 同一件事两套数字，用户看到就是"弹出的和显示的不一样"。
+- 改法：`hintVolume` / `hintBrightness` 统一输出百分比（`媒体 53%`、`亮度 47%`），与卡片、进度条、二级页同一口径；步长仍与手机端 `executeVolume`（±1 档）/ `executeBrightness`（±30，clamp 5–255）保持一致。
+- 二级页底部的「点一下调一档 · 亮度会跟着变」说明删掉（模板 + computed + 样式）。
+
+## 三、手环诊断版本号一直报 1.0.0beta
+
+- `index.ux` 的 `APP_VER` 常量写在代码里，从 1.0.0 之后再没同步过，手机端 `rememberBandVer` 记下的是错的，排查两端版本一致时会被误导。
+- 新增 `quickapp/tools/sync-version.js`，并在 `package.json` 挂 `prebuild`：每次 `npm run build` 先把 manifest 的 `versionName` 写进 `APP_VER`，值不一致才落盘，不会产生无意义 diff。
+
+## 四、开发规则入仓
+
+- 新增仓库根 `AGENTS.md`：交付即装上（手机端装机的同一步把手环 rpk 推到 Download，AstroBox 装）、界面只留状态与动作（删完看不懂就重排而不是加回说明）、三端体验同时变好、开发阶段不留历史兼容分支、收口标准（编译 / 装机 / 推包 / 真机链路 / CHANGELOG / 提交信息）。
+- `docs/REPOSITORY-RULES.md` 顶部加指引并补目录树条目，明确"规则看 AGENTS.md，本文只管文件放哪"。
+
+## 验证
+
+- 手环构建：`1.0.4 / 43`，72,982 B，构建日志确认 `APP_VER -> 1.0.4`；
+- 手机构建：`1.0.5 / 59`，223,664 B，装机后 `dumpsys` 版本号一致，双卡状态正常下发、手环回执 `btn=8|st=7`；
+- 蜂窝卡新版式按三态出图对照：`docs/手环蜂窝卡改版.png`（脚本 `docs/draw-cellcard.ps1`）；
+- 未验证：手环上的实际点击（表在用户手上），装机后需确认点卡 2 是否弹出「切卡2上网…」并真的切过去。
