@@ -596,14 +596,6 @@ class MainActivity : Activity() {
             leftMargin = dp(2)
         })
         parent.addView(row, match())
-
-        parent.addView(TextView(this).apply {
-            text = "BANDPILOT · 手环与手机联动"
-            textSize = 10.5f
-            setTextColor(Ui.ACCENT)
-            letterSpacing = 0.18f
-            setPadding(0, dp(6), 0, 0)
-        }, match())
     }
 
     private fun buildPills(parent: LinearLayout) {
@@ -758,7 +750,7 @@ class MainActivity : Activity() {
     private fun showFavoriteEditor() {
         showAppMultiPicker(
             "常用应用",
-            "最多 10 个 · 同步到手环，作为快捷入口",
+            "最多 10 个",
             10,
             favoritePackages,
             emptySet()
@@ -1139,24 +1131,24 @@ class MainActivity : Activity() {
         musicControls?.visibility = if (granted && live) View.VISIBLE else View.GONE
 
         if (!granted) {
-            musicMeta?.text = "未开启"
-            musicTitle?.text = "音乐卡片待启用"
-            musicArtist?.text = "开启通知使用权后显示正在播放，并遥控切歌"
+            musicMeta?.text = ""
+            musicTitle?.text = "未启用"
+            musicArtist?.text = ""
             return
         }
 
         if (!live) {
-            musicMeta?.text = "未连接"
-            musicTitle?.text = "通知使用权掉线了"
-            musicArtist?.text = "系统没把监听器绑上来，点下面按钮重挂"
+            musicMeta?.text = ""
+            musicTitle?.text = "监听掉线"
+            musicArtist?.text = ""
             return
         }
 
         // 指定 App 模式：目标包名没有会话，就当它"没在跑"
         val targetIdle = !musicFollowSystem && n?.pkg != musicTargetPkg
         if (targetIdle) {
-            musicMeta?.text = "未在播放"
-            musicTitle?.text = "点「播放」叫它起来"
+            musicMeta?.text = ""
+            musicTitle?.text = "未在播放"
             musicArtist?.text = ""
             musicPlayBtn?.text = "播放"
             musicPrevBtn?.alpha = 0.4f
@@ -1165,9 +1157,9 @@ class MainActivity : Activity() {
         }
 
         if (n == null) {
-            musicMeta?.text = "无播放"
-            musicTitle?.text = "没有应用在播放"
-            musicArtist?.text = "打开音乐 App 后自动出现"
+            musicMeta?.text = ""
+            musicTitle?.text = "未在播放"
+            musicArtist?.text = ""
             musicPlayBtn?.text = "播放"
             musicPrevBtn?.alpha = 0.4f
             musicNextBtn?.alpha = 0.4f
@@ -1237,7 +1229,7 @@ class MainActivity : Activity() {
     private fun showMusicTargetPicker() {
         val apps = musicAppPkgs.mapNotNull { pkg -> launchableApps.firstOrNull { it.packageName == pkg } }
         var dialog: Dialog? = null
-        dialog = showSheet("音乐卡片", "点一下切换 · 后面那个「管理」里加应用") { panel ->
+        dialog = showSheet("音乐卡片") { panel ->
             val autoRow = sheetRow("自动", "跟随系统正在播放的应用", musicFollowSystem, null)
             autoRow.setOnClickListener {
                 tick()
@@ -1537,7 +1529,7 @@ class MainActivity : Activity() {
         }
         showAppMultiPicker(
             "管理音乐应用",
-            "勾上的会出现在卡片切换列表里，最多 8 个",
+            "最多 8 个",
             8,
             musicAppPkgs,
             mediaPkgs
@@ -1782,13 +1774,6 @@ class MainActivity : Activity() {
         insRow.setOnClickListener { editInset() }
         card.addView(insRow)
 
-        val hint = TextView(this).apply {
-            text = "可操控区两种模式都生效；内缩后从最边缘滑也不会碰到系统边缘手势"
-            textSize = 11f
-            setTextColor(Ui.GRAY)
-        }
-        card.addView(hint, topMargin(dp(6)))
-
         renderSizes()
         styleOpMode()
     }
@@ -1988,8 +1973,7 @@ class MainActivity : Activity() {
         } else {
             buttonChips.filter { it.value.isSelected }.keys.toList()
         }
-        // wifi/data 不再上屏，但保留给旧版手环做兼容
-        val buttonsJson = JSONArray(selectedButtons + listOf("wifi", "data")).toString()
+        val buttonsJson = JSONArray(selectedButtons).toString()
         prefs.edit()
             .putInt("columns", columns)
             .putString("op_mode", opMode)
@@ -2001,7 +1985,6 @@ class MainActivity : Activity() {
             .putInt("inset_y_v1", insetY)
             .putString("status", statusJson)
             .putString("buttons", buttonsJson)
-            .putBoolean("gesture_migrated", true)
             .apply()
         AppLog.i(TAG, "config saved: cols=$columns op=$opMode pad=${padW}x$padTouchH inset=${insetX}x$insetY status=$statusJson buttons=$buttonsJson")
         startService(Intent(this, BridgeService::class.java).setAction(BridgeService.ACTION_PUSH_CONFIG))
@@ -2028,34 +2011,17 @@ class MainActivity : Activity() {
         styleLayoutChoice(columns == 2)
         applyingConfig = false
 
-        val savedStatus = prefs.getString("status", null)?.let { parseList(it) }?.toSet()
-        val statusSet = savedStatus?.toMutableSet()
+        // 配置只认当前格式：prefs 里没有就全选，不做任何历史值迁移
+        val statusSet = prefs.getString("status", null)?.let { parseList(it) }?.toMutableSet()
         statusSet?.add("screen")
         statusSet?.add("wifi")
         statusSet?.add("cellular")
-        val needsStatusMerge = savedStatus != null &&
-            (!savedStatus.contains("screen") || !savedStatus.contains("wifi") || !savedStatus.contains("cellular"))
 
-        val savedButtonsRaw = prefs.getString("buttons", null)?.let { parseList(it) }?.toSet()
-        // 历史版本在按钮网格还没建好时点过保存，会存成只剩兼容项的配置（如 ["wifi","data"]）。
-        // 这种配置下发给手环，手环只会补上自己的截屏/录屏兜底，整页就只剩这两个按钮。
-        // 这里视为"从未配置过"，恢复成全选，避免手机端勾选状态和手环显示对不上。
-        val realButtonKeys = BUTTON_ITEMS.map { it.first }.toSet()
-        val needsRestoreButtons = savedButtonsRaw != null && savedButtonsRaw.none { realButtonKeys.contains(it) }
-        val savedButtons = if (needsRestoreButtons) (realButtonKeys + setOf("wifi", "data")) else savedButtonsRaw
-        val needsScreenButtons = savedButtons != null &&
-            (savedButtons.contains("screenshot").not() || savedButtons.contains("record").not())
-        val needsGestureButton = savedButtons != null && !prefs.getBoolean("gesture_migrated", false)
-        val needsLegacyButtons = savedButtons != null &&
-            (savedButtons.contains("wifi").not() || savedButtons.contains("data").not())
-        val buttonSet = savedButtons?.map { if (it == "lock" || it == "wake") "screen" else it }?.toMutableSet()
+        val buttonSet = prefs.getString("buttons", null)?.let { parseList(it) }?.toMutableSet()
+        // 手环端对这三项有兜底，收起它们手环也会画出来，先固定选中保持两端一致
         buttonSet?.add("screen")
         buttonSet?.add("screenshot")
         buttonSet?.add("record")
-        if (needsGestureButton) buttonSet?.add("gesture")
-        if (needsGestureButton) prefs.edit().putBoolean("gesture_migrated", true).apply()
-        buttonSet?.add("wifi")
-        buttonSet?.add("data")
 
         statusChips.forEach { (k, chip) ->
             chip.isSelected = statusSet?.contains(k) ?: true
@@ -2065,32 +2031,13 @@ class MainActivity : Activity() {
             chip.isSelected = buttonSet?.contains(k) ?: true
             styleChip(chip)
         }
-
-        if (needsStatusMerge) {
-            val migratedStatus = JSONArray(statusChips.filter { it.value.isSelected }.keys.toList()).toString()
-            prefs.edit().putString("status", migratedStatus).apply()
-            AppLog.i(TAG, "migrated status tiles: $migratedStatus")
-        }
-        if (needsStatusMerge || needsScreenButtons || needsLegacyButtons || needsGestureButton || needsRestoreButtons) {
-            val migrated = JSONArray(
-                buttonChips.filter { it.value.isSelected }.keys.toList() + listOf("wifi", "data")
-            ).toString()
-            prefs.edit().putString("buttons", migrated).apply()
-            AppLog.i(TAG, "migrated buttons: $migrated")
-            // 隐私未同意时不要在这里拉服务，等 beginSession() 里那一次推送即可
-            if (prefs.getBoolean(KEY_PRIVACY_AGREED, false)) {
-                mainHandler.postDelayed({
-                    startService(Intent(this, BridgeService::class.java).setAction(BridgeService.ACTION_PUSH_CONFIG))
-                }, 800L)
-            }
-        }
     }
 
     private fun parseList(raw: String): List<String> = try {
         val arr = JSONArray(raw)
         (0 until arr.length()).map { arr.getString(it) }
     } catch (e: Exception) {
-        raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        emptyList()
     }
 
     // ---------- 首次引导 ----------
@@ -2107,19 +2054,13 @@ class MainActivity : Activity() {
             background = glassCard()
         }
         bubble.addView(TextView(this).apply {
-            text = "先完成连接"
+            text = "先连上手环"
             textSize = 15f
             setTextColor(Ui.TEXT_TITLE)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }, match())
         bubble.addView(TextView(this).apply {
-            text = "点右上角的小虫子（调试），连接手环并开启所需权限。"
-            textSize = 12f
-            setTextColor(Ui.TEXT_SECONDARY)
-            setPadding(0, dp(8), 0, dp(12))
-        }, match())
-        bubble.addView(TextView(this).apply {
-            text = "前往设置"
+            text = "去连接"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Ui.ON_DARK)
@@ -2130,7 +2071,9 @@ class MainActivity : Activity() {
                 dismissGuide()
                 selectSection(2)
             }
-        }, match())
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
         overlay.addView(bubble, FrameLayout.LayoutParams(dp(232), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.END
             topMargin = dp(70)
@@ -2154,45 +2097,20 @@ class MainActivity : Activity() {
      * 公告、版本、作者、源码、反馈、开源许可、条款全文都在这一页。
      */
     private fun buildAboutSection(parent: LinearLayout) {
-        val notice = card(parent, "使用方式")
-        listOf(
-            "1. 手机装本 App，按引导给权限：通知使用权看音乐、定位看 WiFi 名、Shizuku 或修改系统设置管亮度与开关。",
-            "2. 手环用 AstroBox 装同名 rpk（com.example.bandbridge）。两端签名一致才能连上，只装一端不生效。",
-            "3. 手机打开 App，顶部三个胶囊变成「运行中 / 已开启 / 已连接」就算通了；没通先去右上角的小虫子图标里检查连接与权限。",
-            "4. 「控制」页管常用应用、通话短信、手环上显示哪些按钮、手势与可操控区间。",
-            "5. 「显示」页管音乐卡片、手环布局（单列 / 双列）和要显示的状态项。",
-            "6. 改完点底部「保存并同步到手环」，手环首页立即按新配置刷新。手环标题右侧头像进个人设置。"
-        ).forEach { line ->
-            notice.addView(TextView(this).apply {
-                text = line
-                textSize = 12.5f
-                setTextColor(Ui.TEXT_BODY)
-                setLineSpacing(dp(5).toFloat(), 1f)
-                setPadding(0, dp(8), 0, 0)
-            }, match())
-        }
-
-        val about = card(parent, "关于与支持")
-        about.addView(infoRow("项目名称", "BandPilot 腕舵"), topMargin(dp(6)))
-        about.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), match())
-        about.addView(infoRow("手环版本", BridgeService.bandVer.ifBlank { "未上报（手环没连）" }), match())
-        about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), match())
+        val ver = card(parent, "版本")
+        ver.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), topMargin(dp(6)))
+        ver.addView(infoRow("手环版本", BridgeService.bandVer.ifBlank { "—" }), match())
         // 版本检查结果写回这一行右侧，和下面几行的「›」风格一致
         val updateRow = tapRow("检查更新", "检查 ›") { checkUpdate(manual = true) }
         updateHintView = updateRow.getChildAt(1) as? TextView
-        about.addView(updateRow, match())
+        ver.addView(updateRow, match())
+
+        val about = card(parent, "关于")
+        about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), topMargin(dp(6)))
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
         about.addView(tapRow("开放源代码许可", "致谢 ›") { showLicenses() }, match())
         about.addView(tapRow("隐私与免责声明", "查看 ›") { showPrivacyDoc() }, match())
-
-        parent.addView(TextView(this).apply {
-            text = "BandPilot 腕舵 · 掌控，领航"
-            textSize = 10.5f
-            gravity = Gravity.CENTER
-            setTextColor(Ui.TEXT_HINT)
-            setPadding(0, dp(24), 0, dp(10))
-        }, match())
     }
 
     private fun infoRow(k: String, v: String): LinearLayout {
@@ -2270,16 +2188,16 @@ class MainActivity : Activity() {
     }
 
     private fun showUpdateDialog(info: UpdateChecker.Latest) {
-        val notes = UpdateChecker.plainNotes(info.notes).ifBlank { "这个版本没有写更新说明。" }
+        val notes = UpdateChecker.plainNotes(info.notes)
         val body = buildString {
             append("当前 ")
             append(BuildConfig.VERSION_NAME)
-            append(" → 最新 ")
+            append(" → ")
             append(info.version)
-            append("\n\n")
-            append(notes)
-            append("\n\nAndroid 包直接装；手环 rpk 用 AstroBox 装，两边版本要一致。")
-            append("非强制更新，可以先用着。")
+            if (notes.isNotBlank()) {
+                append("\n\n")
+                append(notes)
+            }
         }
         showGlassDialog(
             "发现新版本 ${info.version}",
@@ -2999,7 +2917,7 @@ class MainActivity : Activity() {
         rebuild()
 
         dialog = showSheet(
-            "双卡取卡方式", "固定在手机上后，手环不再每次问你"
+            "双卡取卡方式"
         ) { panel ->
             panel.addView(box, topMargin(dp(10)))
             panel.addView(sheetFooter(
@@ -3068,7 +2986,7 @@ class MainActivity : Activity() {
         }
 
         dialog = showSheet(
-            "手环联系人", "最多 $MAX_CALL_CONTACTS 位；手环按这里的顺序显示"
+            "手环联系人", "最多 $MAX_CALL_CONTACTS 位"
         ) { panel ->
             val bar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -3149,7 +3067,7 @@ class MainActivity : Activity() {
         }
 
         dialog = showSheet(
-            "导入联系人", "勾选后加到列表末尾，已满 $MAX_CALL_CONTACTS 位时不再让选"
+            "导入联系人"
         ) { panel ->
             val search = styledSearch("搜索姓名 / 号码 / 拼音 / 首字母")
             panel.addView(search, topMargin(dp(12)))
@@ -3193,7 +3111,7 @@ class MainActivity : Activity() {
         val phone = styledSearch("手机号，例如 13800138000").apply {
             inputType = InputType.TYPE_CLASS_PHONE
         }
-        dialog = showSheet("手动添加联系人", "昵称会显示在手环列表里") { panel ->
+        dialog = showSheet("手动添加联系人") { panel ->
             panel.addView(name, topMargin(dp(12)))
             panel.addView(phone, topMargin(dp(8)))
             panel.addView(sheetFooter(
@@ -3256,7 +3174,7 @@ class MainActivity : Activity() {
         }
 
         dialog = showSheet(
-            "快捷短语", "手环上点一下就发出去，最多 $MAX_CALL_PHRASES 条"
+            "快捷短语", "最多 $MAX_CALL_PHRASES 条"
         ) { panel ->
             val list = ListView(this).apply {
                 divider = ColorDrawable(0x10FFFFFF)

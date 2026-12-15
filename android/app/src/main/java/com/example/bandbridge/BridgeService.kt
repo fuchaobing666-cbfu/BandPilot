@@ -81,8 +81,7 @@ class BridgeService : Service() {
         private const val CHANNEL_ID = "bandbridge"
         /**
          * 手环端出厂默认配置。
-         * 用户从未在手机端点过"保存"时（全新安装、清数据、只存了兼容项），
-         * prefs 里没有有效值，必须用这份兜底下发，否则手环会收到空数组 ——
+         * prefs 里没有有效值时必须用这份兜底下发，否则手环会收到空数组 ——
          * 表现为只显示截屏/录屏两个按钮、状态卡片全空。
          */
         private val DEFAULT_STATUS = listOf("battery", "screen", "music", "ring", "brightness", "wifi", "cellular")
@@ -91,8 +90,6 @@ class BridgeService : Service() {
             "bright_down", "bright_up", "airplane", "torch",
             "hotspot", "screen", "screenshot", "record", "gesture", "apps"
         )
-        /** 只用于兼容旧版手环的伪按钮，不参与"用户是否选过按钮"的判断 */
-        private val LEGACY_BUTTONS = setOf("wifi", "data")
         const val ACTION_PUSH_CONFIG = "com.example.bandbridge.PUSH_CONFIG"
         const val ACTION_PUSH_APPS = "com.example.bandbridge.PUSH_APPS"
         const val ACTION_UI_EVENT = "com.example.bandbridge.UI_EVENT"
@@ -817,7 +814,7 @@ class BridgeService : Service() {
             json.put("screenW", GestureTools.screenSize(this).first)
             json.put("screenH", GestureTools.screenSize(this).second)
             json.put("status", resolvedPrefArray("status", DEFAULT_STATUS))
-            json.put("buttons", resolvedPrefArray("buttons", DEFAULT_BUTTONS, LEGACY_BUTTONS))
+            json.put("buttons", resolvedPrefArray("buttons", DEFAULT_BUTTONS))
             sendToBand("config", json) { ok, msg ->
                 when {
                     ok -> notifyUi("配置已推送 ✓")
@@ -832,16 +829,13 @@ class BridgeService : Service() {
         }
     }
 
-    /** 兼容旧版逗号串；新版存的是 JSON 数组 */
     private fun readPrefArray(key: String): JSONArray {
         val raw = prefs.getString(key, null)
         if (raw.isNullOrBlank()) return JSONArray()
         return try {
             JSONArray(raw)
         } catch (e: Exception) {
-            JSONArray().apply {
-                raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { put(it) }
-            }
+            JSONArray()
         }
     }
 
@@ -849,26 +843,17 @@ class BridgeService : Service() {
         (0 until length()).mapNotNull { try { getString(it) } catch (e: Exception) { null } }
 
     /**
-     * 读配置数组，读不到有效值时回落到出厂默认并顺手写回 prefs。
+     * 读配置数组，没有有效值时回落到出厂默认并写回 prefs。
      *
      * 关键：绝不能把空数组下发给手环。手环收到空 buttons 只会补上它自己的
-     * screenshot/record 兜底，于是整页只剩"截屏""录屏"两个按钮 —— 这就是
-     * 用户反馈的"切回小米运动健康后只有截屏/录屏"。
-     * legacyOnly 里的键只用于兼容旧版手环，若剔除后一个不剩，说明这份配置
-     * 从来没被真正选过（历史版本在按钮网格还没建好时存过 ["wifi","data"]），
-     * 同样按"未配置"处理。
+     * screenshot/record 兜底，于是整页只剩"截屏""录屏"两个按钮。
      */
-    private fun resolvedPrefArray(
-        key: String,
-        defaults: List<String>,
-        legacyOnly: Set<String> = emptySet()
-    ): JSONArray {
+    private fun resolvedPrefArray(key: String, defaults: List<String>): JSONArray {
         val saved = readPrefArray(key).toStringList()
-        val real = if (legacyOnly.isEmpty()) saved else saved.filter { !legacyOnly.contains(it) }
-        val finalList = if (real.isEmpty()) defaults + legacyOnly.toList() else saved
-        if (real.isEmpty()) {
+        val finalList = saved.ifEmpty { defaults }
+        if (saved.isEmpty()) {
             prefs.edit().putString(key, JSONArray(finalList).toString()).apply()
-            AppLog.w(TAG, "config '$key' empty/invalid ($saved), fallback to defaults (${finalList.size})")
+            AppLog.w(TAG, "config '$key' empty, fallback to defaults (${finalList.size})")
         }
         return JSONArray(finalList)
     }

@@ -1124,3 +1124,37 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
 - 进「个人设置」手动点「检查更新」→ 仍弹窗，不被记忆挡住。
 - 验证用的临时 Release `v1.0.99` 与 tag 已删除，`releases/latest` 已回到 `v1.0.4`。
 - 保留两行常驻诊断日志：`checkUpdate manual=… current=…`、`update check ok latest=…`，排查「没弹窗」时看这条即可区分「没触发」和「请求失败」。
+
+# 2026-12-15 · 界面文案做减法 + 删除历史兼容分支（未发布）
+
+> 不升版本号：仍是手机 1.0.4（58）、手环 1.0.3（42）。发版时统一提。
+
+## 一、删掉的文案（原则：界面只留状态和动作，不留解释）
+
+- 头部副标题「BANDPILOT · 手环与手机联动」、页脚「BandPilot 腕舵 · 掌控，领航」——纯标语；
+- 个人设置整张「使用方式」卡（6 条操作说明）——把和用户对话里的解释直接写进了界面，属于文档，不该占设置页；
+- 「关于与支持」卡里的「项目名称」行（标题已有「腕舵」，重复）；手环版本无值从「未上报（手环没连）」改为「—」；
+- 更新弹窗里「Android 包直接装；手环 rpk 用 AstroBox 装，两边版本要一致」「非强制更新，可以先用着」两句旁白，正文只留 `当前 → 最新` 加 Release 说明（无说明就不写）；
+- 各弹层副标题：`最多 N 个` 这类约束保留，`同步到手环，作为快捷入口`、`点一下切换 · 后面那个「管理」里加应用`、`固定在手机上后，手环不再每次问你`、`手环按这里的顺序显示`、`勾选后加到列表末尾…`、`手环上点一下就发出去…`、`昵称会显示在手环列表里` 全部删除；
+- 手势卡里「可操控区两种模式都生效；内缩后从最边缘滑也不会碰到系统边缘手势」整行删除；
+- 音乐卡空态从「音乐卡片待启用 / 开启通知使用权后显示正在播放，并遥控切歌」之类压成 `未启用` / `监听掉线` / `未在播放`；
+- 首次引导气泡：正文说明删掉，只留「先连上手环」+「去连接」。
+
+## 二、布局随之调整
+
+- 个人设置页删掉长文卡后只剩一卡、下半屏空掉，按功能拆成「版本」（手机版本 / 手环版本 / 检查更新）与「关于」（作者 / 源码 / 反馈 / 许可 / 隐私）两张卡。
+
+## 三、删除为旧数据写的历史兼容分支（开发阶段不再背旧数据）
+
+- `BridgeService.LEGACY_BUTTONS`（`wifi` / `data` 伪按钮）整体删除；手环端早已改成独立的 WiFi 状态磁贴，这两个键已无接收方；
+- `resolvedPrefArray(key, defaults, legacyOnly)` 去掉 `legacyOnly` 参数，只剩「空 → 用出厂默认并写回」；
+- `readPrefArray` 去掉「兼容旧版逗号串」的兜底，只认 JSON 数组；
+- `MainActivity.loadConfig` 删掉整套迁移判断（`needsStatusMerge` / `needsRestoreButtons` / `needsScreenButtons` / `needsGestureButton` / `needsLegacyButtons` 及 `gesture_migrated` 标记与自动写回），改为「prefs 里没有就全选」，不再偷偷改用户配置；
+- `saveAndPush` 不再往 `buttons` 里追加 `wifi` / `data`；
+- `parseList` 去掉逗号串兜底，解析失败返回空表。
+
+## 验证
+
+- 真机（1.0.4 / 58）装机：头部、设置页、显示页、调试页逐屏截图复核，无空标题、无错位；
+- 点「保存并同步到手环」：`config saved: buttons=["airplane","torch","hotspot","screen","screenshot","record","gesture","apps"]`（8 个，无兼容键），手环回执 `cfg|...|btn=8|st=7`，推送正常；
+- 版本检查：latest 已回到 1.0.4，与本地相同 → 「已是最新」，不弹窗。
