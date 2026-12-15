@@ -1,8 +1,8 @@
 {
   "package": "com.example.bandbridge",
   "name": "腕舵",
-  "versionName": "1.0.9",
-  "versionCode": 48,
+  "versionName": "1.0.10",
+  "versionCode": 49,
   "minPlatformVersion": 1100,
   "icon": "/common/icon.png",
   "simulationVersion": "default",

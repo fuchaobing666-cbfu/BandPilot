@@ -3,7 +3,6 @@
     <div class="header">
       <text class="back" onclick="goBack">‹ 返回</text>
       <text class="title">{{ titleText }}</text>
-      <text class="badge" if="{{ simBadge }}">{{ simBadge }}</text>
     </div>
 
     <!-- ① 双卡：先选卡 -->
@@ -312,15 +311,10 @@ export default {
     titleText() {
       if (this.step === 'sim') return '选择 SIM 卡'
       if (this.step === 'contact') return '联系人'
-      if (this.step === 'action') return '通话 / 短信'
+      // 下面两个按钮已经写着"通话""短信"，标题再写一遍只会挤成两行
+      if (this.step === 'action') return '通讯'
       if (this.step === 'phrase') return '快捷短语'
       return '通讯'
-    },
-    simBadge() {
-      if (this.sims.length < 2) return ''
-      if (this.step === 'sim') return ''
-      const hit = this.sims.filter((s) => s.subId === this.selectedSubId)[0]
-      return hit ? hit.name : ''
     }
   }
 }
@@ -341,24 +335,20 @@ export default {
 }
 
 .back {
+  width: 46px;
   font-size: 12px;
   color: #8ab4ff;
   padding: 2px 3px;
 }
 
 .title {
+  flex: 1;
   font-size: 15px;
   color: #ffffff;
   font-weight: bold;
-  flex: 1;
   text-align: center;
-}
-
-.badge {
-  font-size: 10px;
-  color: #7fe0d0;
-  text-align: right;
-  max-width: 42px;
+  lines: 1;
+  text-overflow: ellipsis;
 }
 
 .list {
@@ -462,7 +452,7 @@ export default {
   color: #9ff0e2;
   font-size: 13px;
   text-align: center;
-  margin-bottom: 12px;
+  margin-bottom: 18px;
 }
 
 .pbtn.alt {
