@@ -206,8 +206,8 @@
       </div>
       <text class="ctlvalue" style="color: {{ ctlAccent }};">{{ ctlValueText }}</text>
       <div class="ctlcol">
-        <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlDown">－</text>
         <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlUp">＋</text>
+        <text class="ctlbtn" style="border-color: {{ ctlAccent }};" onclick="ctlDown">－</text>
       </div>
     </div>
     </div>
@@ -237,7 +237,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.6'
+const APP_VER = '1.0.7'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -302,6 +302,10 @@ export default {
     gestureSettings: false,
     // 卡片二级页：'' 关闭 / 'media' / 'ring' / 'bright'
     ctlKind: '',
+    // 已应用的状态包 ts（手机侧采集时刻），用来丢弃乱序旧包
+    lastStatusTs: 0,
+    // 自己刚点过音量/亮度，在这之前不接收状态包对这三个值的覆盖
+    volHoldUntil: 0,
     lastSwipeAt: 0,
     // 操作方式：gesture=整页滑动复刻；click=十字方向键固定滑动
     opMode: 'gesture',
@@ -657,6 +661,12 @@ export default {
   },
 
   onStatus(msg) {
+    // 乱序保护：手机端每次采集都带 ts（采集开始时刻）。连点音量/亮度会连出多个状态包，
+    // 它们并发采集、到达顺序不定，旧包覆盖新值就是"数字来回跳"。比已应用的更旧就整包丢。
+    const ts = typeof msg.ts === 'number' ? msg.ts : 0
+    // 倒退超过 60s 视为手机重启/改过时间，照常接受，避免从此再也不更新
+    if (ts > 0 && ts <= this.lastStatusTs && this.lastStatusTs - ts < 60000) return
+    if (ts > 0) this.lastStatusTs = ts
     this.markReady()
     const b = msg.battery || {}
     const v = msg.volume || {}
@@ -665,14 +675,18 @@ export default {
 
     this.batteryPercent = typeof b.percent === 'number' ? b.percent : -1
     this.batteryCharging = !!b.charging
-    this.music = typeof v.music === 'number' ? v.music : -1
+    // 自己刚点过加减：900ms 内不让状态包改写这三个值，否则慢包会把乐观值打回旧值
+    const holdVol = Date.now() < this.volHoldUntil
     this.musicMax = v.musicMax || 15
-    this.ring = typeof v.ring === 'number' ? v.ring : -1
     this.ringMax = v.ringMax || 15
-    this.ringMode = v.mode || ''
-    this.brightness = typeof br.value === 'number' ? br.value : -1
     this.brightnessMax = br.max || 255
-    this.brightnessAuto = !!br.auto
+    if (!holdVol) {
+      this.music = typeof v.music === 'number' ? v.music : -1
+      this.ring = typeof v.ring === 'number' ? v.ring : -1
+      this.ringMode = v.mode || ''
+      this.brightness = typeof br.value === 'number' ? br.value : -1
+      this.brightnessAuto = !!br.auto
+    }
     this.wifiConnected = !!wifi.connected
     this.wifiSsid = wifi.ssid || ''
     this.wifiSignal = typeof wifi.signal === 'number' ? wifi.signal : -1
@@ -816,6 +830,7 @@ export default {
     // 乐观推进本地缓存：连点时每次都基于上次预估值，后续状态推送会校准回真值
     const next = clamp(this[key] + delta, 0, max)
     this[key] = next
+    this.volHoldUntil = Date.now() + 900
     return label + Math.round(next * 100 / max) + '%'
   },
   hintBrightness(delta) {
@@ -823,6 +838,7 @@ export default {
     const max = this.brightnessMax > 0 ? this.brightnessMax : 255
     const next = clamp(this.brightness + delta * 30, 5, max)
     this.brightness = next
+    this.volHoldUntil = Date.now() + 900
     return '亮度 ' + Math.round(next * 100 / max) + '%'
   },
   cmdMediaUp() { this.send('volume_music_up', this.hintVolume('music', 1)) },
@@ -1140,7 +1156,8 @@ export default {
 
   send(action, hint, extra) {
     this.lastResult = hint || '已发送'
-    this.toast(hint || '已发送')
+    // 音量/亮度不弹 toast：二级页的大数字就是反馈，连点时 toast 会连闪、看着像数字乱跳
+    if (!/^(volume_|brightness_)/.test(action)) this.toast(hint || '已发送')
     this.clearCmdTimer()
     this.pendingAction = action
     // 命令发出去不等于手机收到；15 秒没有最终 ack 就明确提示，避免“点了没反应”

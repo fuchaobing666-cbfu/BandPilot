@@ -1263,3 +1263,29 @@ mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
   `sim slot=2 dbm=-92 aosp=1 miui=4 shown=4`、
   `cellular sims=2 dataSub=1 dataOn=true` —— 两卡格数与状态栏一致；
 - 待用户装包确认：新卡片版式、点「切换」是否真的切过去。
+
+# 2026-12-15 · 手机 1.0.7（61）+ 手环 1.0.7（46）：加减键上移、修连点数字来回跳
+
+> 手机 APK 已装机（223,968 B），手环包已推 `/sdcard/Download/BandPilot-band-1.0.7.rpk`（73,833 B）。
+
+## 一、加减键顺序
+
+二级页（媒体 / 铃声 / 亮度）改成「＋」在上、「－」在下，符合往上调、往下减的直觉。
+
+## 二、点快了数字来回跳（三个来源叠在一起）
+
+1. **每条命令都推一个完整状态包**：`volume_*` / `brightness_*` 分支执行完直接 `pushStatus()`。`collect()` 要查 wifi、蜂窝、电量，单次一百多毫秒；连点 5 下就是 5 个包并发采集，到达顺序不定，旧包覆盖新值 → 数字回跳。
+2. **状态包没有新旧判断**：手环 `onStatus` 无条件覆盖，晚到的旧包照样生效。
+3. **`send()` 每次都弹 toast**：连点 5 下弹 5 次「媒体 53%」，toast 连闪本身就像数字在跳。
+
+改法：
+
+- 手机端新增 `pushStatusSoon()`：150ms 内多次触发只保留最后一次，包少、且一定是最新快照。
+- 手环端用手机下发的 `ts`（采集开始时刻）做单调守卫：`ts <= lastStatusTs` 的包整包丢弃；倒退超过 60s 视为手机重启/改时间，照常接受，避免卡死。
+- 手环端本地点了加减后 900ms 内（`volHoldUntil`）不让状态包改写 `music/ring/brightness`，乐观值先稳住，等真值包到了再校准。
+- `send()` 对 `volume_*` / `brightness_*` 不再弹 toast —— 二级页大数字就是反馈。
+
+## 验证
+
+- 手环构建 `1.0.7 / 46`，73,833 B；手机构建 `1.0.7 / 61`，223,968 B，装机后 `dumpsys` 版本一致；
+- 待真机确认：连点 ＋ 五次，大数字应单调上升、不再回跳。

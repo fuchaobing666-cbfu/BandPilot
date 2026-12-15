@@ -452,6 +452,24 @@ class BridgeService : Service() {
         }
     }
 
+    private var statusSoonRun: Runnable? = null
+
+    /**
+     * 音量/亮度连点时合并推送。
+     * collect() 要查 wifi/蜂窝/电量，单次要一百多毫秒；每点一下就推一个包，
+     * 这些包会并发采集、乱序到达，手环上就表现为数字来回跳。
+     * 这里 150ms 内的多次触发只保留最后一个，包少且一定是最新快照。
+     */
+    private fun pushStatusSoon(delayMs: Long = 150L) {
+        statusSoonRun?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            statusSoonRun = null
+            pushStatus()
+        }
+        statusSoonRun = r
+        handler.postDelayed(r, delayMs)
+    }
+
     private fun pushRecordState() {
         if (!bandOnline) return
         try {
@@ -923,10 +941,10 @@ class BridgeService : Service() {
                 "watch_stop" -> sendAck("watch-stopped")
                 "volume_music_up", "volume_music_down",
                 "volume_ring_up", "volume_ring_down" -> {
-                    sendAck(executeVolume(action)); pushStatus()
+                    sendAck(executeVolume(action)); pushStatusSoon()
                 }
                 "brightness_up", "brightness_down" -> {
-                    sendAck(executeBrightness(action)); pushStatus()
+                    sendAck(executeBrightness(action)); pushStatusSoon()
                 }
                 "toggle_torch" -> {
                     sendAck(executeTorch())
