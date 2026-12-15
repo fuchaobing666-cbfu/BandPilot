@@ -63,14 +63,14 @@
         </div>
       </div>
 
-      <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};" onclick="cmdData">
-        <div class="trow">
+      <div class="celltile" if="{{ showCellular }}" style="background-color: {{ dataColor }};">
+        <div class="trow" onclick="cmdData">
           <text class="tlabel">蜂窝数据</text>
           <text class="tvalue small">{{ dataRightText }}</text>
         </div>
-        <text class="simline" if="{{ dataOn && sim1 }}">{{ sim1 }}</text>
-        <text class="simline" if="{{ dataOn && sim2 }}">{{ sim2 }}</text>
-        <text class="simline" if="{{ dataOn && !sim1 }}">{{ simEmpty }}</text>
+        <text class="{{ sim1Class }}" if="{{ sim1 }}" onclick="pickDataCard(0)">{{ sim1 }}</text>
+        <text class="{{ sim2Class }}" if="{{ sim2 }}" onclick="pickDataCard(1)">{{ sim2 }}</text>
+        <text class="simline" if="{{ !sim1 }}">{{ simEmpty }}</text>
       </div>
     </div>
 
@@ -270,6 +270,7 @@ export default {
     screenKnown: false,
     sims: [],
     simCount: 0,
+    dataSub: -1,
     cellError: '',
     cfgColumns: 2,
     cfgStatus: DEFAULT_STATUS,
@@ -669,6 +670,7 @@ export default {
     const cell = msg.cellular || {}
     this.sims = Array.isArray(cell.sims) ? cell.sims : []
     this.simCount = typeof cell.count === 'number' ? cell.count : this.sims.length
+    this.dataSub = typeof cell.dataSub === 'number' ? cell.dataSub : -1
     this.cellError = cell.error || ''
   },
 
@@ -831,6 +833,22 @@ export default {
   cmdHotspot() { this.send('toggle_hotspot', '切换热点…') },
   cmdWifi() { this.send('toggle_wifi', '切换 WiFi…') },
   cmdData() { this.send('toggle_data', '切换数据…') },
+  /**
+   * 点某张卡：已在上网 -> 关数据；没在上网 -> 切过去并开数据。
+   * 双卡 DSDS 同时只有一张卡能承载流量，所以这里是"选卡上网"而不是两张各开各的。
+   */
+  pickDataCard(i) {
+    const s = this.sims[i]
+    if (!s) return
+    const slot = s.slot || (i + 1)
+    const isDefault = s.subId && s.subId === this.dataSub
+    const active = this.dataOn && isDefault
+    let hint
+    if (active) hint = '关闭卡' + slot + '数据…'
+    else if (isDefault) hint = '开启卡' + slot + '数据…'
+    else hint = '切卡' + slot + '上网…'
+    this.send('toggle_data', hint, { sub: s.subId })
+  },
   cmdScreen() {
     const hint = this.screenKnown ? (this.screenOn ? '锁屏…' : '亮屏…') : '切换屏幕…'
     this.send('screen', hint)
@@ -1120,6 +1138,7 @@ export default {
       if (typeof extra.count === 'number') body.count = extra.count
       if (typeof extra.padW === 'number') body.padW = extra.padW
       if (typeof extra.padTouchH === 'number') body.padTouchH = extra.padTouchH
+      if (typeof extra.sub === 'number') body.sub = extra.sub
     }
     this.conn.send('cmd', body).then(() => {}).catch(() => {
       this.clearCmdTimer()
@@ -1309,7 +1328,11 @@ export default {
     // 与 WiFi 同口径：底色表达开关，右侧只放识别信息，不再重复"数据开/数据关"
     dataRightText() {
       if (!this.dataOn) return '已关闭'
-      if (this.sims.length >= 2) return '双卡'
+      if (this.sims.length >= 2) {
+        // 双卡时这行回答"现在走哪张卡上网"，比单纯写"双卡"有用
+        const act = this.sims.find((s) => s && s.subId && s.subId === this.dataSub)
+        return act ? '卡' + (act.slot || 1) + ' 上网' : '双卡'
+      }
       const s = this.sims[0]
       if (!s) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
       return (s.carrier || '').slice(0, 6)
@@ -1333,6 +1356,14 @@ export default {
     simEmpty() {
       if (this.cellError === 'no-permission') return '需电话权限'
       return '无 SIM 卡'
+    },
+    /** 当前承载流量的那张卡高亮；拿不到 dataSub（旧手机端 / 无权限）时退化成普通行 */
+    sim1Class() { return this.isDataCard(0) ? 'simline on' : 'simline' },
+    sim2Class() { return this.isDataCard(1) ? 'simline on' : 'simline' },
+    isDataCard(i) {
+      const s = this.sims[i]
+      if (!s || !s.subId || !this.dataOn) return false
+      return s.subId === this.dataSub
     },
     // ---- 卡片二级页 ----
     ctlOpen() { return !!this.ctlKind },
@@ -1583,9 +1614,16 @@ export default {
 
 .simline {
   font-size: 11px;
-  color: #d6e4ec;
+  color: #93a7b5;
   padding: 0 7px;
   margin-top: 2px;
+}
+
+/* 当前承载流量的那张卡：亮色 + 左侧竖条，一眼能看出在走哪张 */
+.simline.on {
+  color: #8ef0d2;
+  border-left: 2px solid #8ef0d2;
+  padding-left: 5px;
 }
 
 .trow {

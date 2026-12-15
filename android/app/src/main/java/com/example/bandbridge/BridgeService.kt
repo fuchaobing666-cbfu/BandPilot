@@ -980,7 +980,10 @@ class BridgeService : Service() {
                 "toggle_wifi" -> {
                     sendAck(executeToggleWifi()); pushStatus()
                 }
-                "toggle_data" -> runSlowCommand("data") { executeToggleData() }
+                "toggle_data" -> {
+                    val sub = json.optInt("sub", 0)
+                    runSlowCommand("data") { executeToggleData(sub) }
+                }
                 "toggle_hotspot" -> runSlowCommand("hotspot") { executeHotspot() }
                 "lock_screen" -> {
                     sendAck(executeLockWake(true)); pushStatus()
@@ -1258,7 +1261,11 @@ class BridgeService : Service() {
     }
 
     // ---------- 移动数据（Shizuku binder 调 ITelephony，svc data 已被移除） ----------
-    private fun executeToggleData(): String {
+    /**
+     * @param targetSub 手环点的那张卡。<=0 表示没指定，按当前默认数据卡走（单卡路径不变）。
+     * 双卡语义：点未承载流量的卡 = 切默认数据卡过去并开数据；点当前卡 = 开关数据。
+     */
+    private fun executeToggleData(targetSub: Int = -1): String {
         val airplaneOn = try {
             Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
         } catch (e: Exception) {
@@ -1269,8 +1276,32 @@ class BridgeService : Service() {
             // 明确回执，避免手环显示“已关/已开”但用户以为开关失效。
             return "data:airplane-on"
         }
+        val defaultSub = try {
+            SubscriptionManager.getDefaultDataSubscriptionId()
+        } catch (e: Exception) {
+            -1
+        }
+
+        // 指定了另一张卡：先把它设为默认数据卡，再确保数据开（DSDS 只有默认卡能承载数据）
+        if (targetSub > 0 && targetSub != defaultSub) {
+            val switched = switchDefaultDataSub(targetSub)
+            setDataEnabled(true, targetSub)
+            var on = statusCollector.isDataEnabled()
+            val deadline = System.currentTimeMillis() + 6000
+            var nowDefault = defaultSub
+            while (System.currentTimeMillis() < deadline) {
+                nowDefault = try { SubscriptionManager.getDefaultDataSubscriptionId() } catch (e: Exception) { -1 }
+                on = statusCollector.isDataEnabled()
+                if (on && nowDefault == targetSub) break
+                Thread.sleep(300)
+            }
+            AppLog.i(TAG, "data switch -> sub=$nowDefault on=$on (call=$switched target=$targetSub was=$defaultSub)")
+            return if (on && nowDefault == targetSub) "ok:data=on" else "data:need-manual"
+        }
+
+        val sub = if (targetSub > 0) targetSub else defaultSub
         val target = !statusCollector.isDataEnabled()
-        val ok = setDataEnabled(target)
+        val ok = setDataEnabled(target, sub)
         // 数据连接建立/断开是异步的，400ms 会误判成失败；最多等 3s
         var now = statusCollector.isDataEnabled()
         val deadline = System.currentTimeMillis() + 3000
@@ -1278,7 +1309,7 @@ class BridgeService : Service() {
             Thread.sleep(300)
             now = statusCollector.isDataEnabled()
         }
-        AppLog.i(TAG, "data -> $now (call=$ok target=$target)")
+        AppLog.i(TAG, "data -> $now (call=$ok target=$target sub=$sub)")
         return if (now == target) {
             if (now) "ok:data=on" else "ok:data=off"
         } else {
@@ -1286,7 +1317,44 @@ class BridgeService : Service() {
         }
     }
 
-    private fun setDataEnabled(enable: Boolean): Boolean {
+    /**
+     * 切默认数据卡。API 30+ 的 SubscriptionManager.setDefaultDataSubscriptionId 在 HyperOS 上
+     * 已不可反射（NoSuchMethodException），只能直接调 ISub binder；需要 MODIFY_PHONE_STATE，
+     * shell 身份已持有（实测生效且不弹确认框）。
+     */
+    private fun switchDefaultDataSub(subId: Int): Boolean {
+        if (!ShellExecutor.shizukuReady()) {
+            AppLog.w(TAG, "switchDefaultDataSub: shizuku not ready")
+            return false
+        }
+        return try {
+            // SystemServiceHelper 只是 ServiceManager 的薄封装；isub 若不在它的白名单里，
+            // 再退一步直接反射 ServiceManager 取，避免整条链路因为拿不到 binder 就废掉。
+            val binder = SystemServiceHelper.getSystemService("isub")
+                ?: try {
+                    Class.forName("android.os.ServiceManager")
+                        .getMethod("getService", String::class.java)
+                        .invoke(null, "isub") as? IBinder
+                } catch (e: Throwable) {
+                    AppLog.w(TAG, "switchDefaultDataSub: ServiceManager fallback failed", e)
+                    null
+                }
+                ?: return false
+            val wrapped = ShizukuBinderWrapper(binder)
+            val stub = Class.forName("com.android.internal.telephony.ISub\$Stub")
+            val isub = stub.getMethod("asInterface", IBinder::class.java).invoke(null, wrapped)
+            isub.javaClass
+                .getMethod("setDefaultDataSubId", Int::class.javaPrimitiveType)
+                .invoke(isub, subId)
+            AppLog.i(TAG, "switchDefaultDataSub ok -> $subId")
+            true
+        } catch (e: Throwable) {
+            AppLog.w(TAG, "switchDefaultDataSub failed", e)
+            false
+        }
+    }
+
+    private fun setDataEnabled(enable: Boolean, subIdArg: Int = -1): Boolean {
         if (!ShellExecutor.shizukuReady()) {
             AppLog.w(TAG, "setDataEnabled: shizuku not ready")
             return false
@@ -1308,7 +1376,7 @@ class BridgeService : Service() {
                     it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
                     it.parameterTypes[3] == String::class.java
             }
-            val subId = SubscriptionManager.getDefaultDataSubscriptionId()
+            val subId = if (subIdArg > 0) subIdArg else SubscriptionManager.getDefaultDataSubscriptionId()
             if (reasonMethod != null) {
                 // DATA_ENABLED_REASON_USER = 0
                 reasonMethod.invoke(telephony, subId, 0, enable, packageName)

@@ -152,6 +152,7 @@ class StatusCollector(private val context: Context) {
                     arr.put(
                         JSONObject()
                             .put("slot", slot)
+                            .put("subId", info.subscriptionId)
                             .put("carrier", carrier)
                             .put("level", level)
                             .put("dbm", dbm)
@@ -163,6 +164,15 @@ class StatusCollector(private val context: Context) {
             }
             out.put("sims", arr)
             out.put("count", arr.length())
+            // 当前承载流量的那张卡；双卡时手环靠它高亮，并在点击未激活卡时切换过去
+            val dataSub = try {
+                SubscriptionManager.getDefaultDataSubscriptionId()
+            } catch (e: Exception) {
+                -1
+            }
+            out.put("dataSub", dataSub)
+            // 双卡排查用：手环高亮靠 dataSub==sims[].subId，取不到就会两行都不亮
+            AppLog.i(TAG, "cellular sims=${arr.length()} dataSub=$dataSub dataOn=${out.optBoolean("dataOn")}")
         } catch (e: Exception) {
             AppLog.w(TAG, "collectCellular failed", e)
             out.put("error", e.message ?: "unknown")

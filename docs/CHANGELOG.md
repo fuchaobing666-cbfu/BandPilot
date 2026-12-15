@@ -1046,3 +1046,55 @@ mSignalStrength=SignalStrength:{... mNr=CellSignalStrengthNr:{
 - 手机端装机后"手环按钮显示"只剩：飞行模式 / 手电筒 / 热点 / 锁屏亮屏 / 截屏 / 录屏 / 手势滑动 / 应用列表。
 - 手环 RPK 构建通过（72,471 B，versionCode 41）；手机 release APK 构建通过（223,016 B，versionCode 56）。
 - 手环端 UI 需装 RPK 后在表上确认（本次未在真表回归）。
+
+# 2026-12-15 · 1.0.3：双卡按卡选上网（手环 42 / 手机 57）
+
+> 手环 41 → 42，手机 56 → 57。协议新增两个字段：状态包里 `cellular.sims[].subId`、`cellular.dataSub`；命令 `toggle_data` 新增可选 `sub`。
+
+## 一、双卡「选卡上网」
+
+**背景**：原来的 `executeToggleData()` 不接收参数，`setDataEnabled()` 里写死 `SubscriptionManager.getDefaultDataSubscriptionId()`，插双卡时只能切「当前默认那张」，没法指定卡 1 还是卡 2。
+
+**设备能力实测（本机小米 15S Pro，Android 17）**：
+
+```
+persist.radio.multisim.config = dsds
+mPhoneCapability = mMaxActiveVoiceSubscriptions=2 mMaxActiveDataSubscriptions=1
+```
+
+即**同一时间只有一张卡能承载数据**，两张各自独立开数据物理上不成立（那是 DSDA 双通）。因此产品形态定为「选卡上网」：点未承载流量的那张 = 切过去并开数据；点正在上网的那张 = 关数据。
+
+**实测结论（真机双卡：subId=1 中国广电槽1 / subId=3 中国电信槽2）**：
+
+| 动作 | 调用 | 结果 |
+|---|---|---|
+| 切默认数据卡 | `ISub.setDefaultDataSubId(3)` | 成功，`multi_sim_data_call` 与 `dumpsys isub defaultDataSubId` 同步变 3，上网 APN 从 `cbnet`(sub1) 迁到 `ctnet`(sub3)，无系统确认框 |
+| 关某张卡数据 | `ITelephony.setDataEnabledForReason(3, 0, false, pkg)` | `ctnet` 断开，只剩 IMS |
+| 开某张卡数据 | 同上 `true` | `ctnet` 重新连上 |
+| 直接改 `settings put global multi_sim_data_call 3` | — | **无效**：setting 变了但运行时 `defaultDataSubId` 仍为 1，必须走 ISub binder |
+
+权限：`com.android.shell` 已持有 `MODIFY_PHONE_STATE`（`granted=true`），Shizuku 即 shell 身份，**不需要 root**。
+
+**踩坑**：`SubscriptionManager.setDefaultDataSubscriptionId(int)` 在 HyperOS 上反射会 `NoSuchMethodException`（运行时确实没有该方法）；`ITelephony` 也没有 `getDefaultDataSubId/setDefaultDataSubId`。只能直接调 `isub` 服务的 `ISub.setDefaultDataSubId`。
+
+**改法**：
+
+- `BridgeService.executeToggleData(targetSub: Int = -1)`：`<=0` 走默认卡（单卡路径与旧版完全一致）；指定另一张卡时先 `switchDefaultDataSub()` 再开数据，轮询 `dataSub` 与 `dataOn` 最多 6s；
+- `setDataEnabled(enable, subId)`：用传入的 subId，不再写死默认卡；
+- `switchDefaultDataSub()`：`SystemServiceHelper.getSystemService("isub")` → `ISub$Stub.asInterface(ShizukuBinderWrapper)` → `setDefaultDataSubId(int)`，取不到 binder 时回退反射 `ServiceManager.getService("isub")`；
+- `StatusCollector.collectCellular()`：每张卡补 `subId`，顶层补 `dataSub`（默认数据卡），并加一行 `cellular sims=N dataSub=X dataOn=Y` 诊断日志。
+
+## 二、手环端交互
+
+- **点击区域拆开**：原来整张蜂窝卡一个 `onclick`，现在标题行（`trow`）管开关，两张卡的行管选卡，避免事件冒泡导致一条命令发两次；
+- **当前上网卡高亮**：亮青色 `#8ef0d2` + 左侧 2px 竖条，另一张灰 `#93a7b5`；
+- **右上角文案**：双卡时显示「卡N 上网」，替代原来的「双卡」；
+- **数据关闭时也显示两行卡**（全灰），点任一行即切到该卡并开数据，不必先开默认卡再切；
+- `pickDataCard(i)` 按状态给三种提示：`关闭卡N数据…` / `开启卡N数据…` / `切卡N上网…`。
+
+## 验证状态
+
+- 手机端装机（1.0.3 / 57）后实测日志：`cellular sims=2 dataSub=1 dataOn=true`，默认数据卡取值正确（`app_process` 里读是 -1，应用进程内正常）。
+- binder 三个动作均在真机验证通过（见上表），测试后已恢复为「卡1 广电上网」。
+- 手环 RPK 构建通过（72,993 B，versionCode 42）；手机 release APK 构建通过（223,812 B，versionCode 57）。
+- **手环端双卡两行与高亮未在真表回归**，需装 1.0.3 后在表上点一次确认。
