@@ -1607,8 +1607,9 @@ export default {
   padding: 6px 0 7px 0;
 }
 
-/* 标题行：左名字、右状态，一行放下 */
+/* 标题行：左名字、右状态，一行放下；高度写死避免 flex 里被压成 0 */
 .crow {
+  height: 20px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
@@ -1617,11 +1618,13 @@ export default {
 
 .clabel {
   font-size: 12px;
+  line-height: 20px;
   color: #7f94a3;
 }
 
 .cvalue {
   font-size: 12px;
+  line-height: 20px;
   color: #d6e4ec;
 }
 
