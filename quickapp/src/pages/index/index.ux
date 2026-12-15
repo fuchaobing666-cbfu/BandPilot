@@ -92,7 +92,7 @@
           </div>
           <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
         </div>
-        <text class="simline" if="{{ !sim1 }}">{{ simEmpty }}</text>
+        <text class="simline" if="{{ !sim1 && simEmpty }}">{{ simEmpty }}</text>
       </div>
     </div>
 
@@ -237,7 +237,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.8'
+const APP_VER = '1.0.9'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -306,6 +306,8 @@ export default {
     lastStatusTs: 0,
     // 自己刚点过音量/亮度，在这之前不接收状态包对这三个值的覆盖
     volHoldUntil: 0,
+    // 连点结束后拉一次真值校准（hold 期间的状态包会被丢）
+    volCalibTimer: null,
     lastSwipeAt: 0,
     // 操作方式：gesture=整页滑动复刻；click=十字方向键固定滑动
     opMode: 'gesture',
@@ -413,6 +415,10 @@ export default {
     this.clearLoopSyncTimer()
     this.clearStatusSyncTimer()
     this.clearOpenRetryTimer()
+    if (this.volCalibTimer) {
+      clearTimeout(this.volCalibTimer)
+      this.volCalibTimer = null
+    }
     this.stopLoopTicker()
   },
 
@@ -833,6 +839,12 @@ export default {
     const next = clamp(this[key] + delta * step, 0, max)
     this[key] = next
     this.volHoldUntil = Date.now() + 900
+    // hold 期间的状态包会被丢掉，所以连点停下来之后主动拉一次真值校准，别让乐观值一直留着
+    if (this.volCalibTimer) clearTimeout(this.volCalibTimer)
+    this.volCalibTimer = setTimeout(() => {
+      this.volCalibTimer = null
+      this.refresh()
+    }, 950)
     return label + Math.round(next * 100 / max) + '%'
   },
   hintBrightness(delta) {
@@ -841,6 +853,11 @@ export default {
     const next = clamp(this.brightness + delta * 30, 5, max)
     this.brightness = next
     this.volHoldUntil = Date.now() + 900
+    if (this.volCalibTimer) clearTimeout(this.volCalibTimer)
+    this.volCalibTimer = setTimeout(() => {
+      this.volCalibTimer = null
+      this.refresh()
+    }, 950)
     return '亮度 ' + Math.round(next * 100 / max) + '%'
   },
   cmdMediaUp() { this.send('volume_music_up', this.hintVolume('music', 1)) },
@@ -1157,6 +1174,12 @@ export default {
   },
 
   send(action, hint, extra) {
+    // 没连上就别发：发了也只会挂在 15 秒超时上，还会误导用户以为"正在切数据"
+    if (!this.linkLive) {
+      this.lastResult = ''
+      this.toast('未连接手机')
+      return
+    }
     this.lastResult = hint || '已发送'
     // 音量/亮度不弹 toast：二级页的大数字就是反馈，连点时 toast 会连闪、看着像数字乱跳
     if (!/^(volume_|brightness_)/.test(action)) this.toast(hint || '已发送')
@@ -1249,6 +1272,16 @@ export default {
     showRing() { return this.cfgStatus.indexOf('ring') >= 0 },
     showBrightness() { return this.cfgStatus.indexOf('brightness') >= 0 },
     showWifiStatus() { return this.cfgStatus.indexOf('wifi') >= 0 },
+    /**
+     * 是否真的跟手机通着。
+     * 只有 close（看门狗判定无应答）/ no-bridge（没有通道）/ init（还没握手）才算断。
+     * checking 是每 30s 看门狗发 ping 的中间态、还没判定断线，不能因为它在就闪一下"未知"。
+     * 断开时不能拿上次的缓存当真值显示 —— 更不能把"没数据"误报成"无 SIM 卡 / 需权限"，
+     * 那是在替手机下结论。没通就一律"未知"。
+     */
+    linkLive() {
+      return this.status !== 'close' && this.status !== 'no-bridge' && this.status !== 'init'
+    },
     showScreenStatus() { return this.cfgStatus.indexOf('screen') >= 0 },
     showCellular() { return this.cfgStatus.indexOf('cellular') >= 0 },
     showAirplane() { return this.cfgButtons.indexOf('airplane') >= 0 },
@@ -1285,8 +1318,8 @@ export default {
     airplaneColor() { return this.airplane ? 'rgba(226,75,74,0.30)' : 'rgba(255,255,255,0.06)' },
     torchColor() { return this.torch ? 'rgba(250,199,117,0.45)' : 'rgba(255,255,255,0.06)' },
     hotspotColor() { return this.hotspot ? 'rgba(151,196,89,0.30)' : 'rgba(255,255,255,0.06)' },
-    wifiColor() { return this.wifiOn ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
-    dataColor() { return this.dataOn ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
+    wifiColor() { return (this.linkLive && this.wifiOn) ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
+    dataColor() { return (this.linkLive && this.dataOn) ? 'rgba(133,183,235,0.30)' : 'rgba(255,255,255,0.06)' },
     recordColor() { return this.recording ? 'rgba(226,75,74,0.30)' : 'rgba(255,255,255,0.06)' },
     recordTimeText() {
       const total = Math.max(0, this.recordSeconds || 0)
@@ -1295,51 +1328,56 @@ export default {
       return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s
     },
     batteryWidth() {
-      if (this.batteryPercent < 0) return '0%'
+      if (!this.linkLive || this.batteryPercent < 0) return '0%'
       return this.batteryPercent + '%'
     },
     batteryColor() {
-      if (this.batteryPercent < 0) return '#5f5e5a'
+      if (!this.linkLive || this.batteryPercent < 0) return '#5f5e5a'
       if (this.batteryPercent <= 20) return '#e24b4a'
       if (this.batteryPercent <= 50) return '#ef9f27'
       return '#97c459'
     },
     batteryText() {
-      if (this.batteryPercent < 0) return '--'
+      if (!this.linkLive || this.batteryPercent < 0) return '未知'
       return this.batteryPercent + '%' + (this.batteryCharging ? ' ⚡' : '')
     },
     musicWidth() {
-      if (this.music < 0 || this.musicMax <= 0) return '0%'
+      if (!this.linkLive || this.music < 0 || this.musicMax <= 0) return '0%'
       return Math.round(this.music * 100 / this.musicMax) + '%'
     },
     musicText() {
+      if (!this.linkLive) return '未知'
       if (this.music < 0 || this.musicMax <= 0) return '--'
       return Math.round(this.music * 100 / this.musicMax) + '%'
     },
     // ---- 音乐卡片 ----
     musicStateText() {
+      if (!this.linkLive) return '未知'
       if (!this.musicGranted) return '待授权'
       if (this.musicActive) return this.musicPlaying ? '播放中' : '已暂停'
       return '未在播放'
     },
     musicAppName() {
+      if (!this.linkLive) return ''
       if (this.musicActive && this.musicApp) return this.musicApp
       if (this.musicTarget) return this.musicTarget
       return ''
     },
     musicTitleText() {
+      if (!this.linkLive) return ''
       if (this.musicActive) return this.clip(this.musicTitle || '未知曲目', 16)
       return ''
     },
     musicArtistText() {
-      if (!this.musicActive) return ''
+      if (!this.linkLive || !this.musicActive) return ''
       return this.clip(this.musicArtist, 18)
     },
     ringWidth() {
-      if (this.ring < 0 || this.ringMax <= 0) return '0%'
+      if (!this.linkLive || this.ring < 0 || this.ringMax <= 0) return '0%'
       return Math.round(this.ring * 100 / this.ringMax) + '%'
     },
     ringText() {
+      if (!this.linkLive) return '未知'
       if (this.ring < 0 || this.ringMax <= 0) return '--'
       const percent = Math.round(this.ring * 100 / this.ringMax) + '%'
       if (this.ringMode === 'silent') return percent + ' 静音'
@@ -1347,14 +1385,15 @@ export default {
       return percent
     },
     brightnessWidth() {
-      if (this.brightness < 0 || this.brightnessMax <= 0) return '0%'
+      if (!this.linkLive || this.brightness < 0 || this.brightnessMax <= 0) return '0%'
       return Math.round(this.brightness * 100 / this.brightnessMax) + '%'
     },
     brightnessText() {
-      if (this.brightness < 0) return '--'
+      if (!this.linkLive || this.brightness < 0) return '未知'
       return Math.round(this.brightness * 100 / this.brightnessMax) + '%' + (this.brightnessAuto ? ' 自动' : '')
     },
     wifiText() {
+      if (!this.linkLive) return '未知'
       if (!this.wifiOn) return '已关闭'
       if (!this.wifiConnected) return '未连接'
       const signal = this.wifiSignal < 0 ? '' : ' ' + this.wifiSignal + '/4'
@@ -1369,6 +1408,7 @@ export default {
     },
     // 与 WiFi 同口径：底色表达开关；只有"关"和"异常"才需要文字，正常时右侧留白
     dataRightText() {
+      if (!this.linkLive) return '未知'
       if (!this.dataOn) return '已关闭'
       if (!this.sims.length) return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM'
       return ''
@@ -1379,11 +1419,13 @@ export default {
      * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法。
      */
     sim1() {
+      if (!this.linkLive) return ''
       const s = this.sims[0]
       if (!s) return ''
       return '卡' + (s.slot || 1) + ' ' + (s.carrier || '').slice(0, 4)
     },
     sim2() {
+      if (!this.linkLive) return ''
       const s = this.sims[1]
       if (!s) return ''
       return '卡' + (s.slot || 2) + ' ' + (s.carrier || '').slice(0, 4)
@@ -1406,13 +1448,13 @@ export default {
       const s = this.sims[1]
       return !!(s && s.subId && s.subId === this.dataSub)
     },
-    // 单卡没有"切换"这回事，按钮位留空
+    // 单卡没有"切换"这回事，按钮位留空；没连上手机时也不给"切换"（那是替手机下结论）
     sim1Badge() {
-      if (this.sims.length < 2) return ''
+      if (!this.linkLive || this.sims.length < 2) return ''
       return this.sim1On ? '上网中' : '切换'
     },
     sim2Badge() {
-      if (this.sims.length < 2) return ''
+      if (!this.linkLive || this.sims.length < 2) return ''
       return this.sim2On ? '上网中' : '切换'
     },
     sim1BadgeClass() {
@@ -1422,6 +1464,7 @@ export default {
       return (this.sim2On && this.dataOn) ? 'badge on' : 'badge'
     },
     simEmpty() {
+      if (!this.linkLive) return ''
       return this.cellError === 'no-permission' ? '需电话权限' : '无 SIM 卡'
     },
     // ---- 卡片二级页 ----
