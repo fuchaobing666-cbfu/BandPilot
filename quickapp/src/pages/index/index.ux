@@ -56,10 +56,10 @@
         <div class="bar"><div class="fill" style="width: {{ brightnessWidth }}; background-color: #9fe1cb;"></div></div>
       </div>
 
-      <div class="tile" if="{{ showWifiStatus }}" style="width: 100%; background-color: {{ wifiColor }};" onclick="cmdWifi">
-        <div class="trow">
-          <text class="tlabel">WiFi</text>
-          <text class="tvalue small">{{ wifiText }}</text>
+      <div class="celltile" if="{{ showWifiStatus }}" style="background-color: {{ wifiColor }};" onclick="cmdWifi">
+        <div class="crow">
+          <text class="clabel">WiFi</text>
+          <text class="cvalue" if="{{ wifiText }}">{{ wifiText }}</text>
         </div>
       </div>
 
@@ -69,18 +69,20 @@
           <text class="cvalue" if="{{ dataRightText }}">{{ dataRightText }}</text>
         </div>
         <div class="simrow" if="{{ sim1 }}" onclick="pickDataCard(0)">
-          <div class="simleft">
-            <text class="simname">{{ sim1 }}</text>
+          <text class="simname">{{ sim1 }}</text>
+          <div class="simright">
             <text class="simlv">{{ sim1Sig }}</text>
+            <text class="simdbm" if="{{ sim1Dbm }}">{{ sim1Dbm }}</text>
+            <text class="{{ sim1BadgeClass }}" if="{{ sim1Badge }}">{{ sim1Badge }}</text>
           </div>
-          <text class="{{ sim1BadgeClass }}" if="{{ sim1Badge }}">{{ sim1Badge }}</text>
         </div>
         <div class="simrow" if="{{ sim2 }}" onclick="pickDataCard(1)">
-          <div class="simleft">
-            <text class="simname">{{ sim2 }}</text>
+          <text class="simname">{{ sim2 }}</text>
+          <div class="simright">
             <text class="simlv">{{ sim2Sig }}</text>
+            <text class="simdbm" if="{{ sim2Dbm }}">{{ sim2Dbm }}</text>
+            <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
           </div>
-          <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
         </div>
         <text class="simline" if="{{ !sim1 && simEmpty }}">{{ simEmpty }}</text>
       </div>
@@ -227,7 +229,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.12'
+const APP_VER = '1.0.13'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -1471,7 +1473,7 @@ export default {
       return ''
     },
     /**
-     * 一行一张卡：左侧运营商 + 4 根信号条 + 格数，右侧（双卡）"上网中/切换"。
+     * 一行一张卡：左运营商，右侧聚合格数 + dBm +（双卡）"上网中/切换"胶囊。
      * 不再写「卡1/卡2」前缀 —— 双卡两行靠运营商区分就够，前缀纯占宽度。
      * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法。
      */
@@ -1498,6 +1500,19 @@ export default {
       const s = this.sims[1]
       if (!s || typeof s.level !== 'number' || s.level < 0) return '--'
       return (s.level > 4 ? 4 : s.level) + '/4'
+    },
+    // 真实信号强度：手机端拿不到时下发 -999 哨兵，此时整段不显示，免得出现 --999dBm 这种假读数
+    sim1Dbm() {
+      if (!this.linkLive) return ''
+      const s = this.sims[0]
+      if (!s || typeof s.dbm !== 'number' || s.dbm >= 0 || s.dbm <= -200) return ''
+      return s.dbm + 'dBm'
+    },
+    sim2Dbm() {
+      if (!this.linkLive) return ''
+      const s = this.sims[1]
+      if (!s || typeof s.dbm !== 'number' || s.dbm >= 0 || s.dbm <= -200) return ''
+      return s.dbm + 'dBm'
     },
     sim1On() {
       const s = this.sims[0]
@@ -1790,7 +1805,7 @@ export default {
   color: #d6e4ec;
 }
 
-/* 每张卡一行：左「运营商 + 格数」，右侧「上网中 / 切换」按钮 */
+/* 每张卡一行：左运营商，右侧「4/4 · -92dBm · 胶囊」一起靠右收纳 */
 .simrow {
   width: 100%;
   height: 22px;
@@ -1800,7 +1815,8 @@ export default {
   margin-top: 2px;
 }
 
-.simleft {
+/* 右侧聚合：单卡时它撑住右半边，不再留白；双卡时胶囊跟在读数后面 */
+.simright {
   flex-direction: row;
   align-items: center;
 }
@@ -1811,12 +1827,19 @@ export default {
   color: #b9cbd6;
 }
 
-/* 格数：信号条删掉后这里是唯一的信号信息，字号保持 10，颜色跟右侧胶囊区分开 */
+/* 格数：概览值，跟 dBm 一起放右侧，字号 10 不放大 */
 .simlv {
   font-size: 10px;
   line-height: 14px;
   color: #9fe1cb;
-  margin-left: 6px;
+}
+
+/* 真实信号强度：精确值，比格数低一级，避免两个数字互相抢 */
+.simdbm {
+  font-size: 10px;
+  line-height: 14px;
+  color: #7f94a3;
+  margin-left: 5px;
 }
 
 /* 切换按钮：当前卡为实心亮胶囊，另一张为描边胶囊 */
@@ -1828,6 +1851,7 @@ export default {
   padding: 0 6px;
   height: 15px;
   line-height: 13px;
+  margin-left: 6px;
 }
 
 .badge.on {
