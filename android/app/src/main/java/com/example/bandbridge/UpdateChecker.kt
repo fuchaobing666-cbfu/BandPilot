@@ -9,18 +9,20 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * 版本检测：读 GitHub Release 列表，**以 APK 资产为准**判定"手机端有没有新版"。
+ * 版本检测：读 GitHub Release 列表，分别以 **APK 资产** 和 **RPK 资产** 的名字判定
+ * 「手机端有没有新版」和「手环端有没有新版」。
  *
  * 为什么不看 tag：这个仓库一条 Release 同时管手机 APK 和手环 rpk，很多版本只有手环改动
  * （v1.0.12 / 1.0.13 / v1.0.14 都只换 rpk），tag 一直往上走，但手机端根本没有对应的包。
  * 早先拿 tag 和本机 versionName 比，就会出现"提示有新版本、点进去又没得下"。
  *
- * 现在只认名字里带版本号、后缀 .apk 的资产（BandPilot-phone-1.0.14.apk），从新到旧翻，
- * 找到第一个就停；版本号取自资产名而不是 tag —— 因为偶尔会出现 v1.0.12 的 Release 里装的是
- * 1.0.11 的包，这时应判"没有更新"。
+ * 版本号取自资产名（BandPilot-phone-1.0.14.apk / BandPilot-band-1.0.15.rpk）而不是 tag ——
+ * 因为偶尔会出现 v1.0.12 的 Release 里装的是 1.0.11 的包，这时应判"没有更新"。
  *
- * 非强制更新——只提示，不拦人。用户点过「稍后」的版本记住，下次启动不再弹，
- * 但手动点「检查更新」时仍然会弹出来。
+ * 两端各自独立取"最新一条带该资产的 Release"，所以一个只更新手环的版本也能被正确识别。
+ *
+ * 非强制更新——只提示，不拦人。用户点过「忽略此版本」的，该端在这个版本范围内不再提示，
+ * 直到出现更高版本。
  */
 object UpdateChecker {
 
@@ -28,11 +30,13 @@ object UpdateChecker {
     private const val API =
         "https://api.github.com/repos/fuchaobing666-cbfu/BandPilot/releases?per_page=20"
 
-    private val APK_VER = Regex("""(\d+\.\d+\.\d+)""")
+    private val VERSION_IN_NAME = Regex("""(\d+\.\d+\.\d+)""")
 
     data class Latest(
         /** 手机 APK 的版本，取自资产名；空串表示还没发过带 APK 的 Release */
         val apkVersion: String,
+        /** 手环 RPK 的版本，取自资产名；空串表示还没发过带 RPK 的 Release */
+        val bandVersion: String,
         val tagVersion: String,
         val title: String,
         val notes: String,
@@ -60,7 +64,10 @@ object UpdateChecker {
                 if (conn.responseCode == 200) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     result = pick(JSONArray(body))
-                    AppLog.i(TAG, "update check ok apk=${result?.apkVersion.orEmpty()} tag=${result?.tagVersion.orEmpty()}")
+                    AppLog.i(
+                        TAG,
+                        "update check ok phone=${result?.apkVersion.orEmpty()} band=${result?.bandVersion.orEmpty()} tag=${result?.tagVersion.orEmpty()}"
+                    )
                 } else {
                     AppLog.w(TAG, "update check http ${conn.responseCode}")
                 }
@@ -78,41 +85,65 @@ object UpdateChecker {
         }
     }
 
-    /** 从 Release 列表里挑出"带手机 APK 的最新一条"；一条都没有就返回 null */
+    /**
+     * 从 Release 列表里分别挑出「最新的手机 APK」和「最新的手环 RPK」；两样都没有就返回 null。
+     * 说明文字取最新一条带资产的 Release（两端都带时就是同一条）。
+     */
     private fun pick(arr: JSONArray): Latest? {
+        var apkVer = ""
+        var apkUrl: String? = null
+        var bandVer = ""
+        var bandUrl: String? = null
+        var notesFrom: JSONObject? = null
+
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optBoolean("draft")) continue
             if (o.optBoolean("prerelease")) continue
-            var apk: String? = null
-            var apkVer = ""
-            var rpk: String? = null
+            var aUrl: String? = null
+            var aVer = ""
+            var rUrl: String? = null
+            var rVer = ""
             val assets = o.optJSONArray("assets")
             if (assets != null) {
                 for (j in 0 until assets.length()) {
                     val a = assets.getJSONObject(j)
                     val n = a.optString("name")
-                    if (n.endsWith(".apk", true)) {
-                        apk = a.optString("browser_download_url")
-                        apkVer = APK_VER.find(n)?.groupValues?.get(1).orEmpty()
+                    if (n.endsWith(".apk", true) && aUrl == null) {
+                        aUrl = a.optString("browser_download_url")
+                        aVer = VERSION_IN_NAME.find(n)?.groupValues?.get(1).orEmpty()
                     }
-                    if (n.endsWith(".rpk", true)) rpk = a.optString("browser_download_url")
+                    if (n.endsWith(".rpk", true) && rUrl == null) {
+                        rUrl = a.optString("browser_download_url")
+                        rVer = VERSION_IN_NAME.find(n)?.groupValues?.get(1).orEmpty()
+                    }
                 }
             }
-            // 没有 apk 资产的 Release 是给手环发的，跳过继续往前找
-            if (apk == null) continue
-            val tagVersion = o.optString("tag_name").removePrefix("v")
-            return Latest(
-                apkVersion = apkVer.ifBlank { tagVersion },
-                tagVersion = tagVersion,
-                title = o.optString("name").ifBlank { "v$tagVersion" },
-                notes = o.optString("body"),
-                pageUrl = o.optString("html_url"),
-                apkUrl = apk,
-                bandUrl = rpk
-            )
+            if (aUrl == null && rUrl == null) continue
+            if (notesFrom == null) notesFrom = o
+            if (apkUrl == null && aUrl != null) {
+                apkUrl = aUrl
+                apkVer = aVer
+            }
+            if (bandUrl == null && rUrl != null) {
+                bandUrl = rUrl
+                bandVer = rVer
+            }
+            if (apkUrl != null && bandUrl != null) break
         }
-        return null
+
+        val src = notesFrom ?: return null
+        val tagVersion = src.optString("tag_name").removePrefix("v")
+        return Latest(
+            apkVersion = apkVer.ifBlank { if (apkUrl != null) tagVersion else "" },
+            bandVersion = bandVer.ifBlank { if (bandUrl != null) tagVersion else "" },
+            tagVersion = tagVersion,
+            title = src.optString("name").ifBlank { "v$tagVersion" },
+            notes = src.optString("body"),
+            pageUrl = src.optString("html_url"),
+            apkUrl = apkUrl,
+            bandUrl = bandUrl
+        )
     }
 
     fun isNewer(latest: String, current: String): Boolean = compare(latest, current) > 0

@@ -102,6 +102,8 @@ class BridgeService : Service() {
         const val ACTION_RECORD_TOGGLE = "com.example.bandbridge.RECORD_TOGGLE"
         const val ACTION_PUSH_MUSIC = "com.example.bandbridge.PUSH_MUSIC"
         const val ACTION_PUSH_CALLCFG = "com.example.bandbridge.PUSH_CALLCFG"
+        /** 探一下手环版本：发条 ack，手环收到会回 diag，手环 1.0.15 起每条消息都带 ver */
+        const val ACTION_PING_BAND = "com.example.bandbridge.PING_BAND"
 
         /**
          * 兜底拉起 BridgeService。供开机/升级/解锁广播与 onTaskRemoved 复用。
@@ -270,6 +272,7 @@ class BridgeService : Service() {
                 pushMusicState(force = true)
             }
             ACTION_PUSH_CALLCFG -> pushCallCfg(force = true)
+            ACTION_PING_BAND -> sendAck("probe")
             ACTION_DEBUG_STATUS ->
                 AppLog.i(TAG, "debug status: ${statusCollector.collect()}")
             ACTION_SCREENSHOT ->

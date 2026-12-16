@@ -121,8 +121,11 @@ class MainActivity : Activity() {
         private const val KEY_PRIVACY_AGREED = "privacy_agreed_v1"
         private const val KEY_MUSIC_CARD = "music_card_enabled"
         private const val KEY_MUSIC_APPS = "music_apps"
-        /** 用户点过「稍后」的版本号：同版本不再自动弹，手动点「检查更新」还能看到 */
-        private const val KEY_SKIP_UPDATE = "skip_update_version"
+        /** 上次手环上报的版本号：冷启动那几秒 [BridgeService.bandVer] 为空时用它兜底 */
+        private const val KEY_BAND_VER_CACHE = "band_ver_cache"
+        /** 用户点过「忽略此版本」的版本号：该端在这个版本不再提示，直到出现更高版本 */
+        private const val KEY_SKIP_PHONE = "skip_update_phone"
+        private const val KEY_SKIP_BAND = "skip_update_band"
         private const val MAX_CALL_CONTACTS = 12
         private const val MAX_CALL_PHRASES = 8
 
@@ -247,6 +250,8 @@ class MainActivity : Activity() {
     private var guideOverlay: View? = null
     /** "手环版本"那一行的值，手环上报版本后原地改文案 */
     private var bandVerView: TextView? = null
+    /** 连点「检查更新」只认最后一次：每次调用都拿新 token，旧的延时回调自己作废 */
+    private var updateCheckToken = 0
     /** 首次启动的隐私门禁遮罩；非空表示还没同意 */
     private var privacyGate: View? = null
 
@@ -2103,9 +2108,11 @@ class MainActivity : Activity() {
         val ver = card(parent, "版本")
         ver.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), topMargin(dp(6)))
         // 手环版本是运行时才知道的（手环每条消息里都带 ver），所以这一行要留句柄，收到上报就改文案
-        val bandRow = infoRow("手环版本", BridgeService.bandVer.ifBlank { "—" })
+        val bandRow = infoRow("手环版本", currentBandVer().ifBlank { "—" })
         bandVerView = bandRow.getChildAt(1) as? TextView
         ver.addView(bandRow, match())
+        // 进这一页就探一手：不然冷启动后要等手环自己 ping 才看得到版本
+        if (currentBandVer().isBlank()) pingBandVersion()
         // 版本检查结果写回这一行右侧，和下面几行的「›」风格一致
         val updateRow = tapRow("检查更新", "检查 ›") { checkUpdate(manual = true) }
         updateHintView = updateRow.getChildAt(1) as? TextView
@@ -2163,10 +2170,13 @@ class MainActivity : Activity() {
         return row
     }
 
-    // ---------- 版本检查（非强制） ----------
+    // ---------- 版本检查（非强制，两端分开判） ----------
     /**
-     * @param manual 手动点「检查更新」时为 true：会 toast 结果、忽略「稍后」记忆。
-     * 自动检查只在真有新版本时弹一次窗，弹过（用户点了稍后）就不再打扰。
+     * 一次请求同时判两端：手机端比 APK 资产版本，手环端比 RPK 资产版本。
+     * 手环版本来自 [BridgeService.bandVer]（手环每条消息都带 ver），拿不到就不对手环下结论。
+     *
+     * @param manual 手动点「检查更新」时为 true：无论结果如何都给一句 toast。
+     * 自动检查只在真有新版、且没被「忽略此版本」时弹一次窗。
      */
     private fun checkUpdate(manual: Boolean) {
         AppLog.i("BandBridge", "checkUpdate manual=$manual current=${BuildConfig.VERSION_NAME}")
@@ -2174,6 +2184,24 @@ class MainActivity : Activity() {
             updateHintView?.text = "检查中…"
             toast("正在检查更新")
         }
+        // 手环版本未知时先探一手：手环回包要几百毫秒，等一拍再下结论，
+        // 否则刚启动那几秒永远读到「未知」，手环端的更新就被漏掉。
+        pingBandVersion()
+        val token = ++updateCheckToken
+        val delay = if (currentBandVer().isBlank()) 900L else 0L
+        mainHandler.postDelayed({ if (token == updateCheckToken) doUpdateCheck(manual) }, delay)
+    }
+
+    /** 主动问一次手环版本：手环收到 ack 会回 diag，1.0.15 起每条消息都带 ver */
+    private fun pingBandVersion() {
+        try {
+            startService(Intent(this, BridgeService::class.java).setAction(BridgeService.ACTION_PING_BAND))
+        } catch (e: Exception) {
+            // 服务没起来就算了：手环自己下一次 ping 也会带版本上来
+        }
+    }
+
+    private fun doUpdateCheck(manual: Boolean) {
         UpdateChecker.fetch { info ->
             if (info == null) {
                 if (manual) {
@@ -2182,47 +2210,109 @@ class MainActivity : Activity() {
                 }
                 return@fetch
             }
-            // 只认 APK 资产的版本：只有手环改动的 Release（没传 apk）不该催手机更新
-            val latest = info.apkVersion
-            val hasNew = latest.isNotBlank() && UpdateChecker.isNewer(latest, BuildConfig.VERSION_NAME)
-            updateHintView?.text = if (hasNew) "v$latest 可更新 ›" else "已是最新 ›"
-            if (!hasNew) {
-                if (manual) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
+            val curPhone = BuildConfig.VERSION_NAME
+            val curBand = currentBandVer()
+            val phoneNew = info.apkVersion.isNotBlank() && UpdateChecker.isNewer(info.apkVersion, curPhone)
+            // 手环版本未知（未连接 / 手环端还是老包）时不判它，避免瞎催
+            val bandNew = curBand.isNotBlank() && info.bandVersion.isNotBlank() &&
+                UpdateChecker.isNewer(info.bandVersion, curBand)
+
+            updateHintView?.text = when {
+                phoneNew && bandNew -> "两端可更新 ›"
+                phoneNew -> "手机端可更新 ›"
+                bandNew -> "手环端可更新 ›"
+                else -> "已是最新 ›"
+            }
+            if (!phoneNew && !bandNew) {
+                if (manual) toast("已是最新：手机 $curPhone，手环 ${curBand.ifBlank { "未知" }}")
                 return@fetch
             }
-            if (!manual && prefs.getString(KEY_SKIP_UPDATE, "") == latest) return@fetch
-            showUpdateDialog(info)
+            // 被「忽略此版本」过的，只有出现更高版本才再提
+            val askPhone = phoneNew && notIgnored(KEY_SKIP_PHONE, info.apkVersion)
+            val askBand = bandNew && notIgnored(KEY_SKIP_BAND, info.bandVersion)
+            if (!askPhone && !askBand) {
+                if (manual) toast("已忽略该版本，暂无更新版本")
+                return@fetch
+            }
+            showUpdateDialog(info, askPhone, askBand, curPhone, curBand)
         }
     }
 
-    private fun showUpdateDialog(info: UpdateChecker.Latest) {
-        val latest = info.apkVersion
+    private fun notIgnored(key: String, version: String): Boolean {
+        val skipped = prefs.getString(key, "").orEmpty()
+        if (skipped.isBlank()) return true
+        return UpdateChecker.isNewer(version, skipped)
+    }
+
+    /**
+     * 手环版本：优先用本次连接上报的值；App 冷启动那几秒 [BridgeService.bandVer] 还是空的，
+     * 退回上次上报的缓存 —— 手环换包要过 AstroBox，缓存不会自己变旧。
+     */
+    private fun currentBandVer(): String {
+        val live = BridgeService.bandVer.trim()
+        if (live.isNotBlank()) {
+            if (prefs.getString(KEY_BAND_VER_CACHE, "") != live) {
+                prefs.edit().putString(KEY_BAND_VER_CACHE, live).apply()
+            }
+            return live
+        }
+        return prefs.getString(KEY_BAND_VER_CACHE, "").orEmpty()
+    }
+
+    private fun showUpdateDialog(
+        info: UpdateChecker.Latest,
+        phoneNew: Boolean,
+        bandNew: Boolean,
+        curPhone: String,
+        curBand: String
+    ) {
         val notes = UpdateChecker.plainNotes(info.notes)
         val body = buildString {
-            append("当前 ")
-            append(BuildConfig.VERSION_NAME)
-            append(" → ")
-            append(latest)
+            if (phoneNew) {
+                append("手机端  ")
+                append(curPhone)
+                append(" → ")
+                append(info.apkVersion)
+            }
+            if (phoneNew && bandNew) append("\n")
+            if (bandNew) {
+                append("手环端  ")
+                append(curBand)
+                append(" → ")
+                append(info.bandVersion)
+                append("（用 AstroBox 安装 rpk）")
+            }
             if (notes.isNotBlank()) {
                 append("\n\n")
                 append(notes)
             }
         }
-        showGlassDialog(
-            "发现新版本 $latest",
-            body,
-            listOf(
-                "去下载" to {
-                    prefs.edit().putString(KEY_SKIP_UPDATE, latest).apply()
-                    // 直接下 APK；万一资产被删了才退回 Release 页面
-                    openUrl(info.apkUrl ?: info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
-                },
-                "稍后" to {
-                    prefs.edit().putString(KEY_SKIP_UPDATE, latest).apply()
-                    updateHintView?.text = "v$latest 可更新 ›"
-                }
-            )
-        )
+        val title = when {
+            phoneNew && bandNew -> "两端都有新版本"
+            phoneNew -> "手机端有新版本 ${info.apkVersion}"
+            else -> "手环端有新版本 ${info.bandVersion}"
+        }
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (phoneNew) {
+            actions += ("更新手机" to {
+                prefs.edit().putString(KEY_SKIP_PHONE, info.apkVersion).apply()
+                // 直接下 APK；万一资产被删了才退回 Release 页面
+                openUrl(info.apkUrl ?: info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
+            })
+        }
+        if (bandNew) {
+            actions += ("下载手环包" to {
+                prefs.edit().putString(KEY_SKIP_BAND, info.bandVersion).apply()
+                openUrl(info.bandUrl ?: info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
+            })
+        }
+        actions += ("忽略此版本" to {
+            val e = prefs.edit()
+            if (phoneNew) e.putString(KEY_SKIP_PHONE, info.apkVersion)
+            if (bandNew) e.putString(KEY_SKIP_BAND, info.bandVersion)
+            e.apply()
+        })
+        showGlassDialog(title, body, actions)
     }
 
     private fun openUrl(url: String) {
@@ -3243,7 +3333,8 @@ class MainActivity : Activity() {
 
     private fun refreshPills() {
         // 手环版本跟着一起刷：手环上报后 BridgeService 会发一条空 msg 的 UI 事件
-        bandVerView?.text = BridgeService.bandVer.ifBlank { "—" }
+        val bandVer = currentBandVer()
+        bandVerView?.text = bandVer.ifBlank { "—" }
         pillService.text = "后台服务 · 运行中"
         stylePill(pillService, 2)
 
