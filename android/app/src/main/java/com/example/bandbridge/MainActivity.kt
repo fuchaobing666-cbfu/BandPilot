@@ -2157,14 +2157,15 @@ class MainActivity : Activity() {
         val maxH = (resources.displayMetrics.heightPixels * 0.28f).toInt()
         box.addView(
             viewport,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH).apply { topMargin = dp(8) }
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8) }
         )
 
         renderAnnouncement(body, null, true)
         UpdateChecker.fetchNote(BuildConfig.VERSION_NAME) { note ->
             if (isFinishing || isDestroyed) return@fetchNote
             renderAnnouncement(body, note, false)
-            fitAnnouncement(viewport, body, maxH)
+            limitAnnouncement(viewport, body, maxH)
         }
     }
 
@@ -2190,12 +2191,11 @@ class MainActivity : Activity() {
         })
     }
 
-    /** 内容没撑满上限就把视口收成内容高，避免固定高度带来一大片空白 */
-    private fun fitAnnouncement(viewport: ScrollView, body: LinearLayout, maxH: Int) {
+    /** 只有内容超过屏高 28% 才限高并允许内滚；短的贴着内容走，不留空白 */
+    private fun limitAnnouncement(viewport: ScrollView, body: LinearLayout, maxH: Int) {
         body.post {
-            val h = body.height
-            if (h > 0 && h < maxH) {
-                viewport.layoutParams = viewport.layoutParams.apply { height = h }
+            if (body.height > maxH) {
+                viewport.layoutParams = viewport.layoutParams.apply { height = maxH }
                 viewport.requestLayout()
             }
         }
