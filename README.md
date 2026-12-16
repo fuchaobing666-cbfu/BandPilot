@@ -4,9 +4,9 @@
 
 手环侧是 Vela 快应用，手机侧是 Kotlin 前台服务，两端通过小米 `interconnect` 走 BLE 双向通信：手环展示状态、接收操作，手机负责采集数据并执行控制。
 
-- 当前版本：手机 `1.0.18`（versionCode 70）、手环 `1.0.15`（versionCode 54）
+- 当前版本：手机 `1.0.19`（versionCode 71）、手环 `1.0.15`（versionCode 54）
 - 两端包名统一 `com.example.bandbridge`，签名一致
-- 发布页：[Releases](https://github.com/fuchaobing666-cbfu/BandPilot/releases)，最新 `v1.0.4`
+- 发布页：[Releases](https://github.com/fuchaobing666-cbfu/BandPilot/releases)，最新 `v1.0.19`
 
 ## 功能
 
