@@ -77,6 +77,7 @@
               <div class="{{ sim1Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
               <div class="{{ sim1Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
             </div>
+            <text class="simlv">{{ sim1Sig }}</text>
           </div>
           <text class="{{ sim1BadgeClass }}" if="{{ sim1Badge }}">{{ sim1Badge }}</text>
         </div>
@@ -89,6 +90,7 @@
               <div class="{{ sim2Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
               <div class="{{ sim2Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
             </div>
+            <text class="simlv">{{ sim2Sig }}</text>
           </div>
           <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
         </div>
@@ -237,7 +239,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.10'
+const APP_VER = '1.0.11'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -308,6 +310,11 @@ export default {
     volHoldUntil: 0,
     // 连点结束后拉一次真值校准（hold 期间的状态包会被丢）
     volCalibTimer: null,
+    // 点击节流：同一条命令 250ms 内只发一次，压住蓝牙往返期间的并发
+    lastTapAct: '',
+    lastTapAt: 0,
+    // 已发出、还没回执的加/减命令数；归零才用回执里的真值回写，避免旧回执盖新值
+    volPending: 0,
     lastSwipeAt: 0,
     // 操作方式：gesture=整页滑动复刻；click=十字方向键固定滑动
     opMode: 'gesture',
@@ -727,6 +734,40 @@ export default {
     // 而 pong 若因时序没被 route 到 onAck，4 秒看门狗就误判"手机无响应"。
     this.diagToPhone('ack:' + raw + '|status=' + this.status)
     this.markReady()
+    // 回执里带手机执行后的真实档位，比等下一次状态包快几百毫秒，直接拿来校正。
+    // 但只有"在飞命令都回来了"才写：否则早发出的旧回执会盖掉后一次点击的乐观值，又变成跳。
+    const vHit = /^ok:(music|ring)=(\d+)\/(\d+)$/.exec(raw)
+    if (vHit) {
+      this.volPending = this.volPending > 0 ? this.volPending - 1 : 0
+      if (this.volPending === 0) {
+        const max = parseInt(vHit[3], 10) || 15
+        const val = parseInt(vHit[2], 10)
+        if (vHit[1] === 'music') {
+          this.musicMax = max
+          this.music = val
+        } else {
+          this.ringMax = max
+          this.ring = val
+        }
+        this.volHoldUntil = Date.now() + 300
+        this.lastResult = (vHit[1] === 'music' ? '媒体 ' : '铃声 ') + Math.round(val * 100 / max) + '%'
+        return
+      }
+    }
+    const bHit = /^ok:brightness=(\d+)\/(\d+)$/.exec(raw)
+    if (bHit) {
+      this.volPending = this.volPending > 0 ? this.volPending - 1 : 0
+      if (this.volPending === 0) {
+        const max = parseInt(bHit[2], 10) || 255
+        const val = parseInt(bHit[1], 10)
+        this.brightnessMax = max
+        this.brightness = val
+        this.brightnessAuto = false
+        this.volHoldUntil = Date.now() + 300
+        this.lastResult = '亮度 ' + Math.round(val * 100 / max) + '%'
+        return
+      }
+    }
     if (raw === 'pong' || raw === 'ok:loop=status') {
       return
     }
@@ -769,7 +810,14 @@ export default {
     if (raw === 'data:airplane-on') return '飞行模式开启，数据不可用'
     if (raw.indexOf('ok:music=') === 0) return '媒体音量 ' + raw.slice(8)
     if (raw.indexOf('ok:ring=') === 0) return '铃声音量 ' + raw.slice(7)
-    if (raw.indexOf('ok:brightness=') === 0) return '亮度 ' + raw.slice(13).replace('/255', '')
+    if (raw.indexOf('ok:brightness=') === 0) {
+      // 手机回的是 0-255 档位，统一按百分比播，跟卡片/二级页大数字同一个口径
+      const p = raw.slice(13).split('/')
+      const v = parseInt(p[0], 10)
+      const m = parseInt(p[1], 10) || 255
+      if (!isNaN(v)) return '亮度 ' + Math.round(v * 100 / m) + '%'
+      return '亮度 ' + p[0]
+    }
     if (raw.indexOf('ok:airplane=') === 0) return '飞行 ' + (raw.indexOf('=on') > 0 ? '已开' : '已关') + (raw.indexOf('bt=off') > 0 ? ' · 蓝牙被关' : '')
     if (raw.indexOf('ok:torch=') === 0) return raw.indexOf('=on') > 0 ? '手电已开' : '手电已关'
     if (raw.indexOf('ok:hotspot=') === 0) return raw.indexOf('=on') > 0 ? '热点已开' : '热点已关'
@@ -839,10 +887,12 @@ export default {
     const next = clamp(this[key] + delta * step, 0, max)
     this[key] = next
     this.volHoldUntil = Date.now() + 900
+    this.volPending += 1
     // hold 期间的状态包会被丢掉，所以连点停下来之后主动拉一次真值校准，别让乐观值一直留着
     if (this.volCalibTimer) clearTimeout(this.volCalibTimer)
     this.volCalibTimer = setTimeout(() => {
       this.volCalibTimer = null
+      this.volPending = 0
       this.refresh()
     }, 950)
     return label + Math.round(next * 100 / max) + '%'
@@ -850,22 +900,39 @@ export default {
   hintBrightness(delta) {
     if (typeof this.brightness !== 'number' || this.brightness < 0) return '亮度 调整中…'
     const max = this.brightnessMax > 0 ? this.brightnessMax : 255
-    const next = clamp(this.brightness + delta * 30, 5, max)
+    // 下限 0：Android 亮度档位就是 0-255，手动模式下 0 是合法的最暗档
+    const next = clamp(this.brightness + delta * 30, 0, max)
     this.brightness = next
     this.volHoldUntil = Date.now() + 900
+    this.volPending += 1
     if (this.volCalibTimer) clearTimeout(this.volCalibTimer)
     this.volCalibTimer = setTimeout(() => {
       this.volCalibTimer = null
+      this.volPending = 0
       this.refresh()
     }, 950)
     return '亮度 ' + Math.round(next * 100 / max) + '%'
   },
-  cmdMediaUp() { this.send('volume_music_up', this.hintVolume('music', 1)) },
-  cmdMediaDown() { this.send('volume_music_down', this.hintVolume('music', -1)) },
-  cmdRingUp() { this.send('volume_ring_up', this.hintVolume('ring', 1)) },
-  cmdRingDown() { this.send('volume_ring_down', this.hintVolume('ring', -1)) },
-  cmdBrightnessUp() { this.send('brightness_up', this.hintBrightness(1)) },
-  cmdBrightnessDown() { this.send('brightness_down', this.hintBrightness(-1)) },
+  /**
+   * 点击节流：同一条命令 250ms 内只认一次。
+   * 蓝牙一次往返 60-150ms，连点比往返还快时，手机会同时持有几个"同一起点"的读改写，
+   * 后写的覆盖先写的 —— 手环累加了 3 档、实际只走 1 档，回包一到就跳。
+   * 250ms 略大于往返，保证每条命令都在上一条落定后出发。
+   * 只对"同一条命令"节流：按下马上按上是两条不同命令，不拦。
+   */
+  tapGate(action) {
+    const now = Date.now()
+    if (this.lastTapAct === action && now - this.lastTapAt < 250) return false
+    this.lastTapAct = action
+    this.lastTapAt = now
+    return true
+  },
+  cmdMediaUp() { if (this.tapGate('volume_music_up')) this.send('volume_music_up', this.hintVolume('music', 1)) },
+  cmdMediaDown() { if (this.tapGate('volume_music_down')) this.send('volume_music_down', this.hintVolume('music', -1)) },
+  cmdRingUp() { if (this.tapGate('volume_ring_up')) this.send('volume_ring_up', this.hintVolume('ring', 1)) },
+  cmdRingDown() { if (this.tapGate('volume_ring_down')) this.send('volume_ring_down', this.hintVolume('ring', -1)) },
+  cmdBrightnessUp() { if (this.tapGate('brightness_up')) this.send('brightness_up', this.hintBrightness(1)) },
+  cmdBrightnessDown() { if (this.tapGate('brightness_down')) this.send('brightness_down', this.hintBrightness(-1)) },
 
   // ---- 卡片二级页：媒体 / 铃声 / 亮度 ----
   openCtl(kind) {
@@ -1177,6 +1244,8 @@ export default {
     // 没连上就别发：发了也只会挂在 15 秒超时上，还会误导用户以为"正在切数据"
     if (!this.linkLive) {
       this.lastResult = ''
+      // 发不出去就不会有回执，计数要清掉，否则后续真回执永远被当成"还有命令在飞"
+      this.volPending = 0
       this.toast('未连接手机')
       return
     }
@@ -1414,21 +1483,33 @@ export default {
       return ''
     },
     /**
-     * 一行一张卡：左侧卡号+运营商，中间 4 根信号条，右侧"上网中/切换"按钮。
-     * 卡号直接用手机端下发的 slot（collectCellular 里是 simSlotIndex + 1，已经 1 起）。
+     * 一行一张卡：左侧运营商 + 4 根信号条 + 格数，右侧（双卡）"上网中/切换"。
+     * 不再写「卡1/卡2」前缀 —— 双卡两行靠运营商区分就够，前缀纯占宽度。
      * 注意：Vela 的 computed 之间只能读值、不能当函数调用（this.x(...) 会炸），所以这里不抽公共方法。
      */
     sim1() {
       if (!this.linkLive) return ''
       const s = this.sims[0]
       if (!s) return ''
-      return '卡' + (s.slot || 1) + ' ' + (s.carrier || '').slice(0, 4)
+      return (s.carrier || 'SIM').slice(0, 5)
     },
     sim2() {
       if (!this.linkLive) return ''
       const s = this.sims[1]
       if (!s) return ''
-      return '卡' + (s.slot || 2) + ' ' + (s.carrier || '').slice(0, 4)
+      return (s.carrier || 'SIM').slice(0, 5)
+    },
+    sim1Sig() {
+      if (!this.linkLive) return ''
+      const s = this.sims[0]
+      if (!s || typeof s.level !== 'number' || s.level < 0) return '--'
+      return (s.level > 4 ? 4 : s.level) + '/4'
+    },
+    sim2Sig() {
+      if (!this.linkLive) return ''
+      const s = this.sims[1]
+      if (!s || typeof s.level !== 'number' || s.level < 0) return '--'
+      return (s.level > 4 ? 4 : s.level) + '/4'
     },
     sim1Lv() {
       const s = this.sims[0]
@@ -1750,6 +1831,14 @@ export default {
   font-size: 11px;
   line-height: 14px;
   color: #b9cbd6;
+}
+
+/* 格数数字：单卡时右边没有胶囊，靠它把右侧空白填成有用信息 */
+.simlv {
+  font-size: 10px;
+  line-height: 14px;
+  color: #8fa6b4;
+  margin-left: 4px;
 }
 
 /* 4 根信号条，高度递增；亮起=当前格数 */

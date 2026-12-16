@@ -21,6 +21,7 @@ import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
@@ -150,6 +151,15 @@ class BridgeService : Service() {
     private lateinit var statusCollector: StatusCollector
     private lateinit var prefs: SharedPreferences
     private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * 音量/亮度命令的串行队列。
+     * handleMessage 跑在 sdk 的回调线程上，连点时几条命令可能并发进入 executeVolume，
+     * 各自读到同一个旧值再各自 +step，后写的覆盖先写的 —— 手环累加了几档、系统只走了一档。
+     * 用一条独立线程按到达顺序执行，读改写天然不交叉；主线程只负责回 ack 和推包。
+     */
+    private val cmdThread = HandlerThread("band-cmd").apply { start() }
+    private val cmdHandler = Handler(cmdThread.looper)
 
     /** 手环节点是否在线；离线时跳过采样，省掉 Telephony/电池查询 */
     @Volatile private var bandOnline = false
@@ -944,10 +954,16 @@ class BridgeService : Service() {
                 "watch_stop" -> sendAck("watch-stopped")
                 "volume_music_up", "volume_music_down",
                 "volume_ring_up", "volume_ring_down" -> {
-                    sendAck(executeVolume(action)); pushStatusSoon()
+                    cmdHandler.post {
+                        val r = executeVolume(action)
+                        handler.post { sendAck(r); pushStatusSoon() }
+                    }
                 }
                 "brightness_up", "brightness_down" -> {
-                    sendAck(executeBrightness(action)); pushStatusSoon()
+                    cmdHandler.post {
+                        val r = executeBrightness(action)
+                        handler.post { sendAck(r); pushStatusSoon() }
+                    }
                 }
                 "toggle_torch" -> {
                     sendAck(executeTorch())
@@ -1691,7 +1707,8 @@ class BridgeService : Service() {
                 128
             }
             val step = 30
-            val next = (current + if (action == "brightness_up") step else -step).coerceIn(5, 255)
+            // 下限 0：Android 亮度档位本身就是 0-255，手动模式下 0 是最暗档，不是非法值
+            val next = (current + if (action == "brightness_up") step else -step).coerceIn(0, 255)
 
             if (Settings.System.canWrite(this)) {
                 Settings.System.putInt(
@@ -1793,6 +1810,7 @@ class BridgeService : Service() {
             }
             smsReceiverRegistered = false
         }
+        cmdThread.quitSafely()
         AppLog.i(TAG, "BridgeService onDestroy")
         super.onDestroy()
     }
