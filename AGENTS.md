@@ -65,3 +65,13 @@ adb push quickapp/dist/com.example.bandbridge.debug.<版本>.rpk /sdcard/Downloa
 
 - **computed 之间只能读值，不能当函数调用。** `computed` 里每个方法都被包装成 getter：`this.sim1()` 实际是先取 `this.sim1` 的值再调用，值不是函数 → 抛异常 → **整个子树渲染中断**（症状：卡片只剩标题，下面几行和右侧文字全消失）。需要共用逻辑就各自内联，或把 helper 放 `methods`（`methods` 里可以互相调用）。
 - 同类症状排查顺序：卡片塌陷只剩一行 → 先怀疑 computed 炸了，再怀疑数据没到（看手机端日志 `cellular sims=N`）。
+
+## 8. Release 说明只写用户看得见的变化
+
+`docs/CHANGELOG.md` 是给开发和 AI 看的（可以写类名、日志、踩坑过程）；GitHub Release 是给装包的人看的。两者口径必须分开，别把前者原样贴到后者。
+
+- 标题写成 `版本号 · 一句话`，一句话概括这一版用户能感觉到什么，不堆改动点、不带 versionCode。
+- 正文每条写「你会看到什么 / 点什么会发生什么」，一条 Release 三到六条就够。
+- 禁止出现：内部实现（类名、方法名、字段名、队列、computed、状态机、日志片段）、versionCode、资产清单（页面下方已经自动列 Assets）、需求原文与任务口吻（「已按要求」「需求：…」）。
+- 只保留"不读会做错操作"的约束：手环包用 AstroBox、两端要配套装、混装会连不上。
+- 写完自问一句：这条是给装包的人看的，还是给自己看的？是自己的就删。
