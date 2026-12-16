@@ -1,0 +1,39 @@
+<template>
+  <div class="page" onclick="goBack">
+    <text class="ver">{{ ver }}</text>
+  </div>
+</template>
+
+<script>
+import APP_VER from '../../const/version'
+import router from '@system.router'
+
+/**
+ * 版本页：只放版本号，别的一概不写。
+ * 整页可点返回 —— 手环屏小，再加"返回"两个字就把这一页的唯一内容淹了。
+ */
+export default {
+  private: {
+    ver: APP_VER
+  },
+  goBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  background-color: #05070c;
+  align-items: center;
+  justify-content: center;
+}
+
+.ver {
+  font-size: 20px;
+  color: #f3f8fb;
+  font-weight: bold;
+}
+</style>

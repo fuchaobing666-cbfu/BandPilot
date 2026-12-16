@@ -1379,6 +1379,35 @@ header 是 `back + title(flex:1) + badge(≤42px)` 三件套，168 设计宽度�
 - 手环构建 `1.0.10 / 49`，73,907 B；手机构建 `1.0.10 / 64`，装机 `Success`；
 - 待真机确认：动作页标题单行居中，「通话」「短信」之间留出明显缝。
 
+# 2026-12-16 · 手机 1.0.15（67）+ 手环 1.0.15（54）：手环版本可见
+
+> APK 已装机（`dumpsys` 报 `1.0.15` / 67），手环包已推 `/sdcard/Download/BandPilot-band-1.0.15.rpk`（76,280 B）。
+
+## 一、手环端：点标题看版本
+
+- 主界面标题「腕舵」加 `onclick="openAbout"`，跳 `pages/about`。不挡任何现有元素，也没改标题样式。
+- 新页只有一行版本号（`1.0.15`，不带 versionCode），整页可点返回 —— 屏上再加「返回」两个字会把唯一内容淹掉。
+- 版本号从 `src/const/version.js` 取，`tools/sync-version.js` 构建前从 `manifest.json` 写入。同时给 sync 脚本加了断言：`index.ux` 里再出现 `const APP_VER` 硬编码就构建失败，防止两份版本号跑偏。
+
+## 二、手机端：手环版本不再永远是「—」
+
+根因有两层：
+
+1. 手环只在 `diag` 里带 `ver=`（onShow 一次、配置回执一次），而 `diag` 是诊断通道，不看日志就等于没上报；
+2. 就算 `BridgeService.bandVer` 拿到了，手机端「手环版本」那行是 `buildAboutSection` 时渲染一次的静态文本，之后不会重绘。
+
+改法：
+
+- 手环 `utils/interconn.js` 的 `send()` 统一给每条消息塞 `ver: APP_VER`，不用额外加握手命令；
+- `BridgeService.handleMessage` 开头读 `ver`，变了就 `setBandVer()` 落到内存并广播一条 **空 msg** 的 `ACTION_UI_EVENT`；
+- `MainActivity` 的 `uiReceiver` 改成「msg 为空则静默刷新」，并在 `refreshPills()` 里顺带把 `bandVerView` 的文案刷成最新值。
+
+## 三、验证
+
+- 手机端：设置页显示「手机版本 1.0.15（67）」「检查更新 已是最新 ›」；
+- 手环包内确认 `pages/about/about.js` 与 `index.js` 版本常量都是 `1.0.15`，无残留旧值；
+- 手环装上 1.0.15 后任意操作一次，手机端「手环版本」即从 `—` 变为 `1.0.15`（旧包 1.0.14 没有顶层 `ver`，仍需等它 onShow 上报一次）。
+
 # 2026-12-16 · 手机 1.0.14（66）：更新检测只认 APK 资产
 
 > APK 224,508 B 已装机（`dumpsys` 报 `1.0.14` / 66），Release v1.0.14 已补上 `BandPilot-phone-1.0.14.apk` 与 `BandPilot-band-1.0.14.rpk`。

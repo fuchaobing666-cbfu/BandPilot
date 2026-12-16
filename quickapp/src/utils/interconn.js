@@ -1,4 +1,5 @@
 import interconnect from '@system.interconnect'
+import APP_VER from '../const/version'
 
 // 与手机端 Bridge App 通信的封装。
 // 协议：JSON 字符串，形如 {"tag":"cmd","action":"volume_up"}
@@ -37,7 +38,9 @@ export default class Interconn {
   }
 
   send(tag, payload = {}, timeoutMs = 3000) {
-    const data = Object.assign({}, payload, { tag })
+    // 每条消息都捎上手环版本：手机端据此在界面上显示"手环版本"，
+    // 不必等 diag 那种诊断日志，也不用额外加一条握手命令。
+    const data = Object.assign({}, payload, { tag, ver: APP_VER })
     return new Promise((resolve, reject) => {
       let settled = false
       const done = (fn, v) => {

@@ -13,7 +13,7 @@
     <div class="topbar">
       <div class="brandbox">
         <div class="brandrow">
-          <text class="brand">腕舵</text>
+          <text class="brand" onclick="openAbout">腕舵</text>
           <text class="brandscreen" if="{{ showScreenStatus && screenKnown }}">· {{ screenText }}</text>
         </div>
         <text class="brand-sub">BANDPILOT</text>
@@ -208,6 +208,7 @@
 
 <script>
 import Interconn from '../../utils/interconn'
+import APP_VER from '../../const/version'
 import router from '@system.router'
 import prompt from '@system.prompt'
 
@@ -228,8 +229,7 @@ const PAD_H = 320
 // 否则手环上滑到底，映射到手机还停在中下部，永远触发不了手机的系统 Home 手势。
 const PAD_TOUCH_H = 240
 
-// 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.14'
+// 版本号在 const/version（构建时由 manifest 同步），这里不再写死副本
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -1244,6 +1244,10 @@ export default {
   openCall() {
     if (!this.needLink()) return
     router.push({ uri: 'pages/phone' })
+  },
+  /** 点标题进版本页：纯本地信息，断连也要能看 */
+  openAbout() {
+    router.push({ uri: 'pages/about' })
   },
 
   send(action, hint, extra) {

@@ -245,6 +245,8 @@ class MainActivity : Activity() {
     private var applyingConfig = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var guideOverlay: View? = null
+    /** "手环版本"那一行的值，手环上报版本后原地改文案 */
+    private var bandVerView: TextView? = null
     /** 首次启动的隐私门禁遮罩；非空表示还没同意 */
     private var privacyGate: View? = null
 
@@ -263,8 +265,9 @@ class MainActivity : Activity() {
 
     private val uiReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val msg = intent?.getStringExtra("msg") ?: return
-            toast(msg)
+            // msg 为空是"静默刷新"（比如手环版本刚上报），只更新界面不弹提示
+            val msg = intent?.getStringExtra("msg")
+            if (!msg.isNullOrBlank()) toast(msg)
             refreshPills()
         }
     }
@@ -2099,7 +2102,10 @@ class MainActivity : Activity() {
     private fun buildAboutSection(parent: LinearLayout) {
         val ver = card(parent, "版本")
         ver.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), topMargin(dp(6)))
-        ver.addView(infoRow("手环版本", BridgeService.bandVer.ifBlank { "—" }), match())
+        // 手环版本是运行时才知道的（手环每条消息里都带 ver），所以这一行要留句柄，收到上报就改文案
+        val bandRow = infoRow("手环版本", BridgeService.bandVer.ifBlank { "—" })
+        bandVerView = bandRow.getChildAt(1) as? TextView
+        ver.addView(bandRow, match())
         // 版本检查结果写回这一行右侧，和下面几行的「›」风格一致
         val updateRow = tapRow("检查更新", "检查 ›") { checkUpdate(manual = true) }
         updateHintView = updateRow.getChildAt(1) as? TextView
@@ -3236,6 +3242,8 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPills() {
+        // 手环版本跟着一起刷：手环上报后 BridgeService 会发一条空 msg 的 UI 事件
+        bandVerView?.text = BridgeService.bandVer.ifBlank { "—" }
         pillService.text = "后台服务 · 运行中"
         stylePill(pillService, 2)
 

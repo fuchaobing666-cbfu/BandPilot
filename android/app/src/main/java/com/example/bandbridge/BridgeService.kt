@@ -932,6 +932,9 @@ class BridgeService : Service() {
         try {
             val json = JSONObject(raw)
             bandOnline = true
+            // 手环每条消息都带 ver：记住它，界面上的"手环版本"才有值可显示
+            val ver = json.optString("ver", "")
+            if (ver.isNotEmpty()) setBandVer(ver)
             val action = json.optString("action", "")
             if (action != "diag") AppLog.i(TAG, "action=$action")
 
@@ -1740,7 +1743,21 @@ class BridgeService : Service() {
         val rest = msg.substring(i + 4)
         val end = rest.indexOf('|')
         val v = (if (end >= 0) rest.substring(0, end) else rest).trim()
-        if (v.isNotEmpty() && v != bandVer) bandVer = v
+        setBandVer(v)
+    }
+
+    /**
+     * 手环版本落地：变了才广播，界面收到后只刷那一行文案，不弹 toast。
+     * 空 msg 表示"静默刷新"，MainActivity 的 uiReceiver 认这个约定。
+     */
+    private fun setBandVer(v: String) {
+        if (v.isEmpty() || v == bandVer) return
+        bandVer = v
+        try {
+            sendBroadcast(Intent(ACTION_UI_EVENT).setPackage(packageName))
+        } catch (e: Exception) {
+            AppLog.w(TAG, "band ver refresh failed", e)
+        }
     }
 
     private fun sendAck(msg: String) {
