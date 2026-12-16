@@ -2121,18 +2121,20 @@ class MainActivity : Activity() {
         updateHintView = updateRow.getChildAt(1) as? TextView
         ver.addView(updateRow, match())
 
-        buildAnnouncementCard(parent)
-
         val about = card(parent, "关于")
         about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), topMargin(dp(6)))
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
         about.addView(tapRow("开放源代码许可", "致谢 ›") { showLicenses() }, match())
         about.addView(tapRow("隐私与免责声明", "查看 ›") { showPrivacyDoc() }, match())
+
+        // 公告放最底下：只在最上面塞版本信息，正文长得能滚，不挤排版
+        buildAnnouncementCard(parent)
     }
 
     /**
-     * 公告栏：内容直接取 GitHub Release 说明，固定占屏高 28%，内部自己滚。
+     * 更新公告：只放**当前这一版**的说明，内容取 GitHub 上同名 tag 的 Release。
+     * 高度上限是屏高 28%，内部自己滚；内容比上限短就贴着内容，不留大片空白。
      * 外层整页也是滚动容器，所以内层要抢走手势，否则一滑就带着整页一起跑。
      */
     private fun buildAnnouncementCard(parent: LinearLayout) {
@@ -2152,50 +2154,50 @@ class MainActivity : Activity() {
         }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         viewport.addView(body, match())
-        val h = (resources.displayMetrics.heightPixels * 0.28f).toInt()
+        val maxH = (resources.displayMetrics.heightPixels * 0.28f).toInt()
         box.addView(
             viewport,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h).apply { topMargin = dp(8) }
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH).apply { topMargin = dp(8) }
         )
 
-        renderAnnouncements(body, null)
-        UpdateChecker.fetchNotes(6) { list ->
-            if (!isFinishing && !isDestroyed) renderAnnouncements(body, list)
+        renderAnnouncement(body, null, true)
+        UpdateChecker.fetchNote(BuildConfig.VERSION_NAME) { note ->
+            if (isFinishing || isDestroyed) return@fetchNote
+            renderAnnouncement(body, note, false)
+            fitAnnouncement(viewport, body, maxH)
         }
     }
 
-    /** list 为 null 表示还在请求中 */
-    private fun renderAnnouncements(body: LinearLayout, list: List<UpdateChecker.Note>?) {
+    /** note 为空且 loading 为 true 表示还在请求 */
+    private fun renderAnnouncement(body: LinearLayout, note: UpdateChecker.Note?, loading: Boolean) {
         body.removeAllViews()
-        if (list == null) {
-            body.addView(hintText("加载中…"), topMargin(dp(4)))
+        if (note == null) {
+            body.addView(hintText(if (loading) "加载中…" else "这一版没有更新说明"), topMargin(dp(4)))
             return
         }
-        if (list.isEmpty()) {
-            body.addView(hintText("暂时取不到公告，联网后再进来看看"), topMargin(dp(4)))
-            return
-        }
-        list.forEachIndexed { i, note ->
-            if (i > 0) {
-                body.addView(View(this).apply { setBackgroundColor(0x1FFFFFFF) },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                        topMargin = dp(12)
-                        bottomMargin = dp(12)
-                    })
+        body.addView(TextView(this).apply {
+            text = if (note.title.contains(note.version)) note.title else "${note.version} · ${note.title}"
+            textSize = 13f
+            setTextColor(Ui.TEXT_TITLE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        body.addView(TextView(this).apply {
+            text = note.body
+            textSize = 11.5f
+            setTextColor(Ui.TEXT_BODY)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(5), 0, 0)
+        })
+    }
+
+    /** 内容没撑满上限就把视口收成内容高，避免固定高度带来一大片空白 */
+    private fun fitAnnouncement(viewport: ScrollView, body: LinearLayout, maxH: Int) {
+        body.post {
+            val h = body.height
+            if (h > 0 && h < maxH) {
+                viewport.layoutParams = viewport.layoutParams.apply { height = h }
+                viewport.requestLayout()
             }
-            body.addView(TextView(this).apply {
-                text = if (note.title.contains(note.version)) note.title else "${note.version} · ${note.title}"
-                textSize = 13f
-                setTextColor(Ui.TEXT_TITLE)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            })
-            body.addView(TextView(this).apply {
-                text = note.body
-                textSize = 11.5f
-                setTextColor(Ui.TEXT_BODY)
-                setLineSpacing(dp(4).toFloat(), 1f)
-                setPadding(0, dp(5), 0, 0)
-            })
         }
     }
 

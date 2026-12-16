@@ -139,6 +139,14 @@ object UpdateChecker {
         }
     }
 
+    /** 公告栏只要当前这一版的说明：按 tag 精确匹配，匹配不到才退回最新一条 */
+    fun fetchNote(version: String, callback: (Note?) -> Unit) {
+        fetchNotes(20) { list ->
+            if (list.isEmpty()) callback(null)
+            else callback(list.firstOrNull { it.version == version } ?: list.first())
+        }
+    }
+
     private fun parseNotes(arr: JSONArray, limit: Int): List<Note> {
         val out = ArrayList<Note>()
         for (i in 0 until arr.length()) {
