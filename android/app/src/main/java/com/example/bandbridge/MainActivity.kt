@@ -432,12 +432,6 @@ class MainActivity : Activity() {
             setTextColor(Ui.TEXT_TITLE)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }, match())
-        card.addView(TextView(this).apply {
-            text = "BandPilot 腕舵 · 更新于 2026-12-05"
-            textSize = 11f
-            setTextColor(Ui.TEXT_HINT)
-            setPadding(0, dp(6), 0, dp(12))
-        }, match())
 
         val body = ScrollView(this).apply {
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -1087,7 +1081,7 @@ class MainActivity : Activity() {
             // 已授权但系统没绑上：直接请系统重挂，不用再跑一遍设置页
             if (MediaWatcher.isGranted(this)) {
                 MediaWatcher.forceRebind(this)
-                toast("已请求系统重挂通知监听器")
+                toast("已重新连接，正在恢复")
                 Handler(Looper.getMainLooper()).postDelayed({
                     MediaWatcher.refresh()
                     renderMusic(MediaWatcher.now)
@@ -2305,16 +2299,15 @@ class MainActivity : Activity() {
                 else -> "已是最新 ›"
             }
             if (!phoneNew && !bandNew) {
-                if (manual) toast("已是最新：手机 $curPhone，手环 ${curBand.ifBlank { "未知" }}")
+                if (manual) {
+                    val bandPart = if (curBand.isBlank()) "" else " · 手环 $curBand"
+                    toast("已是最新 · 手机 $curPhone$bandPart")
+                }
                 return@fetch
             }
-            // 被「忽略此版本」过的，只有出现更高版本才再提
-            val askPhone = phoneNew && notIgnored(KEY_SKIP_PHONE, info.apkVersion)
-            val askBand = bandNew && notIgnored(KEY_SKIP_BAND, info.bandVersion)
-            if (!askPhone && !askBand) {
-                if (manual) toast("已忽略该版本，暂无更新版本")
-                return@fetch
-            }
+            // 忽略记录只管住"自动检查"：手动点检查更新是用户明确想看，必须给弹窗
+            val askPhone = phoneNew && (manual || notIgnored(KEY_SKIP_PHONE, info.apkVersion))
+            val askBand = bandNew && (manual || notIgnored(KEY_SKIP_BAND, info.bandVersion))
             showUpdateDialog(info, askPhone, askBand, curPhone, curBand)
         }
     }
@@ -2678,12 +2671,6 @@ class MainActivity : Activity() {
             textSize = 18f
             setTextColor(Ui.TEXT_TITLE)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        }, match())
-        card.addView(TextView(this).apply {
-            text = "BandPilot 腕舵 · 更新于 2026-12-05"
-            textSize = 11f
-            setTextColor(Ui.TEXT_HINT)
-            setPadding(0, dp(6), 0, dp(12))
         }, match())
         val body = ScrollView(this).apply {
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
