@@ -71,12 +71,6 @@
         <div class="simrow" if="{{ sim1 }}" onclick="pickDataCard(0)">
           <div class="simleft">
             <text class="simname">{{ sim1 }}</text>
-            <div class="sigbox">
-              <div class="{{ sim1Lv >= 1 ? 'sig b1 on' : 'sig b1' }}"></div>
-              <div class="{{ sim1Lv >= 2 ? 'sig b2 on' : 'sig b2' }}"></div>
-              <div class="{{ sim1Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
-              <div class="{{ sim1Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
-            </div>
             <text class="simlv">{{ sim1Sig }}</text>
           </div>
           <text class="{{ sim1BadgeClass }}" if="{{ sim1Badge }}">{{ sim1Badge }}</text>
@@ -84,12 +78,6 @@
         <div class="simrow" if="{{ sim2 }}" onclick="pickDataCard(1)">
           <div class="simleft">
             <text class="simname">{{ sim2 }}</text>
-            <div class="sigbox">
-              <div class="{{ sim2Lv >= 1 ? 'sig b1 on' : 'sig b1' }}"></div>
-              <div class="{{ sim2Lv >= 2 ? 'sig b2 on' : 'sig b2' }}"></div>
-              <div class="{{ sim2Lv >= 3 ? 'sig b3 on' : 'sig b3' }}"></div>
-              <div class="{{ sim2Lv >= 4 ? 'sig b4 on' : 'sig b4' }}"></div>
-            </div>
             <text class="simlv">{{ sim2Sig }}</text>
           </div>
           <text class="{{ sim2BadgeClass }}" if="{{ sim2Badge }}">{{ sim2Badge }}</text>
@@ -239,7 +227,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.11'
+const APP_VER = '1.0.12'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -1511,16 +1499,6 @@ export default {
       if (!s || typeof s.level !== 'number' || s.level < 0) return '--'
       return (s.level > 4 ? 4 : s.level) + '/4'
     },
-    sim1Lv() {
-      const s = this.sims[0]
-      if (!s || typeof s.level !== 'number' || s.level < 0) return 0
-      return s.level > 4 ? 4 : s.level
-    },
-    sim2Lv() {
-      const s = this.sims[1]
-      if (!s || typeof s.level !== 'number' || s.level < 0) return 0
-      return s.level > 4 ? 4 : s.level
-    },
     sim1On() {
       const s = this.sims[0]
       return !!(s && s.subId && s.subId === this.dataSub)
@@ -1812,7 +1790,7 @@ export default {
   color: #d6e4ec;
 }
 
-/* 每张卡一行：左「卡1 中国广电」+ 信号条，右侧「上网中 / 切换」按钮 */
+/* 每张卡一行：左「运营商 + 格数」，右侧「上网中 / 切换」按钮 */
 .simrow {
   width: 100%;
   height: 22px;
@@ -1833,36 +1811,12 @@ export default {
   color: #b9cbd6;
 }
 
-/* 格数数字：单卡时右边没有胶囊，靠它把右侧空白填成有用信息 */
+/* 格数：信号条删掉后这里是唯一的信号信息，字号保持 10，颜色跟右侧胶囊区分开 */
 .simlv {
   font-size: 10px;
   line-height: 14px;
-  color: #8fa6b4;
-  margin-left: 4px;
-}
-
-/* 4 根信号条，高度递增；亮起=当前格数 */
-.sigbox {
-  flex-direction: row;
-  align-items: flex-end;
-  height: 13px;
-  margin-left: 5px;
-}
-
-.sig {
-  width: 3px;
-  margin-right: 2px;
-  border-radius: 1px;
-  background-color: #33475a;
-}
-
-.sig.b1 { height: 5px; }
-.sig.b2 { height: 7px; }
-.sig.b3 { height: 9px; }
-.sig.b4 { height: 11px; }
-
-.sig.on {
-  background-color: #8ef0d2;
+  color: #9fe1cb;
+  margin-left: 6px;
 }
 
 /* 切换按钮：当前卡为实心亮胶囊，另一张为描边胶囊 */
