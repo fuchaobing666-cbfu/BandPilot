@@ -229,7 +229,7 @@ const PAD_H = 320
 const PAD_TOUCH_H = 240
 
 // 运行时读不到 manifest 版本，写一份常量，随诊断上报，方便手机侧确认手环装的是哪一版
-const APP_VER = '1.0.13'
+const APP_VER = '1.0.14'
 
 // 点击模式下每个方向键的固定滑动参数（比例，与分辨率无关）：
 // 左右必须从贴边起步，否则触发不了手机的侧边返回手势。
@@ -926,6 +926,7 @@ export default {
 
   // ---- 卡片二级页：媒体 / 铃声 / 亮度 ----
   openCtl(kind) {
+    if (!this.needLink()) return
     this.ctlKind = kind
     this.lastResult = ''
     // 进页先拉一次，避免停在旧值上加减
@@ -978,7 +979,20 @@ export default {
   stopRecord() {
     if (this.recording) this.send('record_stop', '停止录屏…')
   },
+  /**
+   * 入口守卫：媒体/铃声/亮度二级页、手势、应用、通讯这些入口的执行方全是手机，
+   * 断连时进去要么是空页、要么划半天才在滑动那一下弹"未连接手机"，不如点下去就拦住。
+   * 手电/热点之类走 send() 里的同一道判断，这里补的是"页面级入口"。
+   */
+  needLink() {
+    if (this.linkLive) return true
+    this.lastResult = ''
+    this.toast('未连接手机')
+    return false
+  },
   cmdGesture() {
+    // 已打开时按钮语义是"关闭"，那是纯本地动作，断连也得能关掉
+    if (!this.gestureMode && !this.needLink()) return
     this.gestureMode = !this.gestureMode
     this.gestureSettings = false
     this.padFeedback = '在屏幕上滑动'
@@ -1224,9 +1238,11 @@ export default {
     this.toast('从左上角划到右下角')
   },
   openApps() {
+    if (!this.needLink()) return
     router.push({ uri: 'pages/apps' })
   },
   openCall() {
+    if (!this.needLink()) return
     router.push({ uri: 'pages/phone' })
   },
 
