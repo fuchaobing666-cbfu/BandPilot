@@ -2308,6 +2308,8 @@ class MainActivity : Activity() {
             // 忽略记录只管住"自动检查"：手动点检查更新是用户明确想看，必须给弹窗
             val askPhone = phoneNew && (manual || notIgnored(KEY_SKIP_PHONE, info.apkVersion))
             val askBand = bandNew && (manual || notIgnored(KEY_SKIP_BAND, info.bandVersion))
+            // 该弹的两端都被忽略过：自动检查到此为止，不出空壳弹窗
+            if (!askPhone && !askBand) return@fetch
             showUpdateDialog(info, askPhone, askBand, curPhone, curBand)
         }
     }
@@ -2371,7 +2373,8 @@ class MainActivity : Activity() {
         val title = when {
             phoneNew && bandNew -> "两端都有新版本"
             phoneNew -> "手机端有新版本 ${info.apkVersion}"
-            else -> "手环端有新版本 ${info.bandVersion}"
+            bandNew -> "手环端有新版本 ${info.bandVersion}"
+            else -> "有新版本"
         }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (phoneNew) {
