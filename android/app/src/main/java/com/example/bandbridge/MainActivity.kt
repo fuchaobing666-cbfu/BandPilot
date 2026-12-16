@@ -2176,40 +2176,44 @@ class MainActivity : Activity() {
                 }
                 return@fetch
             }
-            val hasNew = UpdateChecker.isNewer(info.version, BuildConfig.VERSION_NAME)
-            updateHintView?.text = if (hasNew) "v${info.version} 可更新 ›" else "已是最新 ›"
+            // 只认 APK 资产的版本：只有手环改动的 Release（没传 apk）不该催手机更新
+            val latest = info.apkVersion
+            val hasNew = latest.isNotBlank() && UpdateChecker.isNewer(latest, BuildConfig.VERSION_NAME)
+            updateHintView?.text = if (hasNew) "v$latest 可更新 ›" else "已是最新 ›"
             if (!hasNew) {
                 if (manual) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
                 return@fetch
             }
-            if (!manual && prefs.getString(KEY_SKIP_UPDATE, "") == info.version) return@fetch
+            if (!manual && prefs.getString(KEY_SKIP_UPDATE, "") == latest) return@fetch
             showUpdateDialog(info)
         }
     }
 
     private fun showUpdateDialog(info: UpdateChecker.Latest) {
+        val latest = info.apkVersion
         val notes = UpdateChecker.plainNotes(info.notes)
         val body = buildString {
             append("当前 ")
             append(BuildConfig.VERSION_NAME)
             append(" → ")
-            append(info.version)
+            append(latest)
             if (notes.isNotBlank()) {
                 append("\n\n")
                 append(notes)
             }
         }
         showGlassDialog(
-            "发现新版本 ${info.version}",
+            "发现新版本 $latest",
             body,
             listOf(
                 "去下载" to {
-                    prefs.edit().putString(KEY_SKIP_UPDATE, info.version).apply()
-                    openUrl(info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
+                    prefs.edit().putString(KEY_SKIP_UPDATE, latest).apply()
+                    // 直接下 APK；万一资产被删了才退回 Release 页面
+                    openUrl(info.apkUrl ?: info.pageUrl.ifBlank { "https://github.com/fuchaobing666-cbfu/BandPilot/releases" })
                 },
                 "稍后" to {
-                    prefs.edit().putString(KEY_SKIP_UPDATE, info.version).apply()
-                    updateHintView?.text = "v${info.version} 可更新 ›"
+                    prefs.edit().putString(KEY_SKIP_UPDATE, latest).apply()
+                    updateHintView?.text = "v$latest 可更新 ›"
                 }
             )
         )

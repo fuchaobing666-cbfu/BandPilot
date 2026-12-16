@@ -1379,6 +1379,33 @@ header 是 `back + title(flex:1) + badge(≤42px)` 三件套，168 设计宽度�
 - 手环构建 `1.0.10 / 49`，73,907 B；手机构建 `1.0.10 / 64`，装机 `Success`；
 - 待真机确认：动作页标题单行居中，「通话」「短信」之间留出明显缝。
 
+# 2026-12-16 · 手机 1.0.14（66）：更新检测只认 APK 资产
+
+> APK 224,508 B 已装机（`dumpsys` 报 `1.0.14` / 66），Release v1.0.14 已补上 `BandPilot-phone-1.0.14.apk` 与 `BandPilot-band-1.0.14.rpk`。
+
+## 一、现象
+
+手机端跑着 1.0.11，弹窗说「发现新版本 1.0.14 / 当前 1.0.11 → 1.0.14」，正文却是「本版仅手环改动…手机端无代码改动」；点「去下载」到 Release 页又确实没有 APK —— 自相矛盾。
+
+## 二、根因
+
+`UpdateChecker` 拿 `releases/latest` 的 **tag_name** 当手机最新版本，和 `BuildConfig.VERSION_NAME` 比。但本仓库一条 Release 同时管两端，v1.0.12 / v1.0.13 / v1.0.14 都只有手环改动、只换了 rpk，tag 照样往上走，手机端就误判。
+
+更糟的是 `apkUrl` 拿到了却没用：「去下载」只打开 Release 网页，用户还得自己找包，那个页面根本没包。
+
+## 三、改法
+
+- 接口从 `/releases/latest` 换成 `/releases?per_page=20`，按发布时间倒序遍历，**跳过没有 `.apk` 资产的 Release**，取第一个带 APK 的。
+- 版本号取自资产名（`BandPilot-phone-1.0.14.apk` → `1.0.14`），不用 tag。原因：v1.0.12 那条 Release 里躺的是 1.0.11 的包，按 tag 判会误报。
+- `Latest` 增加 `apkVersion`，`MainActivity` 用它比较与展示；「去下载」直接开 `apkUrl`，只有资产被删才退回 Release 页。
+- 顺带把 v1.0.14 的 Release 补上了 APK 和 rpk 两个资产。
+
+## 四、验证
+
+- 日志：`update check ok apk=1.0.14 tag=1.0.14`；
+- 冷启动 7 秒内未出现「发现新版本」弹窗；
+- Release 列表核对：v1.0.14 带 1.0.14 的 APK，v1.0.12 带的是 1.0.11 的 APK（新逻辑会正确判「已是最新」）。
+
 # 2026-12-16 · 手环 1.0.14（53）：断连时页面级入口统一拦在门口
 
 > 手机端无代码改动，仍 `1.0.11 / 65`；手环包已推 `/sdcard/Download/BandPilot-band-1.0.14.rpk`（74,238 B）。
