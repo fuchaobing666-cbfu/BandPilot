@@ -40,6 +40,7 @@ import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -128,6 +129,7 @@ class MainActivity : Activity() {
         private const val KEY_SKIP_BAND = "skip_update_band"
         private const val MAX_CALL_CONTACTS = 12
         private const val MAX_CALL_PHRASES = 8
+        private val VERSION_TOKEN = Regex("""(\d+\.\d+\.\d+)""")
 
         /** 首次启动必须同意的条款正文；改内容请同时升 KEY_PRIVACY_AGREED 的版本号 */
         private val PRIVACY_TEXT = """
@@ -2106,7 +2108,8 @@ class MainActivity : Activity() {
      */
     private fun buildAboutSection(parent: LinearLayout) {
         val ver = card(parent, "版本")
-        ver.addView(infoRow("手机版本", "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"), topMargin(dp(6)))
+        // 用户只关心是哪个版本，versionCode 是给排查用的
+        ver.addView(infoRow("手机版本", BuildConfig.VERSION_NAME), topMargin(dp(6)))
         // 手环版本是运行时才知道的（手环每条消息里都带 ver），所以这一行要留句柄，收到上报就改文案
         val bandRow = infoRow("手环版本", currentBandVer().ifBlank { "—" })
         bandVerView = bandRow.getChildAt(1) as? TextView
@@ -2118,12 +2121,88 @@ class MainActivity : Activity() {
         updateHintView = updateRow.getChildAt(1) as? TextView
         ver.addView(updateRow, match())
 
+        buildAnnouncementCard(parent)
+
         val about = card(parent, "关于")
         about.addView(infoRow("作者", "哈哈宫本武藏*酷安"), topMargin(dp(6)))
         about.addView(tapRow("查看源代码", "GitHub ›") { openRepo() }, match())
         about.addView(tapRow("问题反馈", "邮箱 / QQ 群 ›") { showFeedback() }, match())
         about.addView(tapRow("开放源代码许可", "致谢 ›") { showLicenses() }, match())
         about.addView(tapRow("隐私与免责声明", "查看 ›") { showPrivacyDoc() }, match())
+    }
+
+    /**
+     * 公告栏：内容直接取 GitHub Release 说明，固定占屏高 28%，内部自己滚。
+     * 外层整页也是滚动容器，所以内层要抢走手势，否则一滑就带着整页一起跑。
+     */
+    private fun buildAnnouncementCard(parent: LinearLayout) {
+        val box = card(parent, "更新公告")
+        val viewport = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            setOnTouchListener { v, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+        }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        viewport.addView(body, match())
+        val h = (resources.displayMetrics.heightPixels * 0.28f).toInt()
+        box.addView(
+            viewport,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h).apply { topMargin = dp(8) }
+        )
+
+        renderAnnouncements(body, null)
+        UpdateChecker.fetchNotes(6) { list ->
+            if (!isFinishing && !isDestroyed) renderAnnouncements(body, list)
+        }
+    }
+
+    /** list 为 null 表示还在请求中 */
+    private fun renderAnnouncements(body: LinearLayout, list: List<UpdateChecker.Note>?) {
+        body.removeAllViews()
+        if (list == null) {
+            body.addView(hintText("加载中…"), topMargin(dp(4)))
+            return
+        }
+        if (list.isEmpty()) {
+            body.addView(hintText("暂时取不到公告，联网后再进来看看"), topMargin(dp(4)))
+            return
+        }
+        list.forEachIndexed { i, note ->
+            if (i > 0) {
+                body.addView(View(this).apply { setBackgroundColor(0x1FFFFFFF) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                        topMargin = dp(12)
+                        bottomMargin = dp(12)
+                    })
+            }
+            body.addView(TextView(this).apply {
+                text = if (note.title.contains(note.version)) note.title else "${note.version} · ${note.title}"
+                textSize = 13f
+                setTextColor(Ui.TEXT_TITLE)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            body.addView(TextView(this).apply {
+                text = note.body
+                textSize = 11.5f
+                setTextColor(Ui.TEXT_BODY)
+                setLineSpacing(dp(4).toFloat(), 1f)
+                setPadding(0, dp(5), 0, 0)
+            })
+        }
+    }
+
+    private fun hintText(s: String): TextView = TextView(this).apply {
+        text = s
+        textSize = 12f
+        setTextColor(Ui.TEXT_HINT)
     }
 
     private fun infoRow(k: String, v: String): LinearLayout {
@@ -2249,7 +2328,7 @@ class MainActivity : Activity() {
      * 退回上次上报的缓存 —— 手环换包要过 AstroBox，缓存不会自己变旧。
      */
     private fun currentBandVer(): String {
-        val live = BridgeService.bandVer.trim()
+        val live = cleanVer(BridgeService.bandVer)
         if (live.isNotBlank()) {
             if (prefs.getString(KEY_BAND_VER_CACHE, "") != live) {
                 prefs.edit().putString(KEY_BAND_VER_CACHE, live).apply()
@@ -2257,6 +2336,13 @@ class MainActivity : Activity() {
             return live
         }
         return prefs.getString(KEY_BAND_VER_CACHE, "").orEmpty()
+    }
+
+    /** 版本号只留 1.0.15 这种三段式，手环若多带了后缀也剥掉；剥不出来就原样用 */
+    private fun cleanVer(raw: String): String {
+        val t = raw.trim()
+        if (t.isBlank()) return ""
+        return VERSION_TOKEN.find(t)?.groupValues?.get(1) ?: t
     }
 
     private fun showUpdateDialog(

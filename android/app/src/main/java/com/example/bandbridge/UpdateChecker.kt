@@ -45,8 +45,17 @@ object UpdateChecker {
         val bandUrl: String?
     )
 
+    /** 公告栏用的单条 Release：版本、标题、已清洗成纯文本的说明 */
+    data class Note(val version: String, val title: String, val body: String)
+
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var notesCache: List<Note> = emptyList()
+
+    @Volatile
+    private var notesAt = 0L
 
     /** 网络请求走子线程，回调切回主线程；失败回调 null（不抛给调用方，避免更新检查把首页搞挂） */
     fun fetch(callback: (Latest?) -> Unit) {
@@ -85,8 +94,68 @@ object UpdateChecker {
         }
     }
 
-    /**
-     * 从 Release 列表里分别挑出「最新的手机 APK」和「最新的手环 RPK」；两样都没有就返回 null。
+    /** 公告栏：最近 limit 条 Release 的标题与说明；5 分钟内复用上一次结果，避免反复进页面狂刷 API */
+    fun fetchNotes(limit: Int, callback: (List<Note>) -> Unit) {
+        val now = System.currentTimeMillis()
+        if (notesCache.isNotEmpty() && now - notesAt < 5 * 60_000L) {
+            callback(notesCache)
+            return
+        }
+        executor.execute {
+            var list: List<Note> = emptyList()
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(API).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "BandPilot-Android")
+                }
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    list = parseNotes(JSONArray(body), limit)
+                    AppLog.i(TAG, "notes ok n=${list.size}")
+                } else {
+                    AppLog.w(TAG, "notes http ${conn.responseCode}")
+                }
+            } catch (e: Throwable) {
+                AppLog.w(TAG, "notes failed", e)
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (e: Throwable) {
+                    // ignore
+                }
+            }
+            val result = list
+            main.post {
+                if (result.isNotEmpty()) {
+                    notesCache = result
+                    notesAt = System.currentTimeMillis()
+                }
+                callback(result)
+            }
+        }
+    }
+
+    private fun parseNotes(arr: JSONArray, limit: Int): List<Note> {
+        val out = ArrayList<Note>()
+        for (i in 0 until arr.length()) {
+            if (out.size >= limit) break
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optBoolean("draft")) continue
+            if (o.optBoolean("prerelease")) continue
+            val tag = o.optString("tag_name").removePrefix("v")
+            if (tag.isBlank()) continue
+            val body = plainNotes(o.optString("body"))
+            if (body.isBlank()) continue
+            out.add(Note(tag, o.optString("name").ifBlank { "v$tag" }, body))
+        }
+        return out
+    }
+
+    /** 从 Release 列表里分别挑出「最新的手机 APK」和「最新的手环 RPK」；两样都没有就返回 null。
      * 说明文字取最新一条带资产的 Release（两端都带时就是同一条）。
      */
     private fun pick(arr: JSONArray): Latest? {
@@ -167,7 +236,7 @@ object UpdateChecker {
         return 0
     }
 
-    /** Release 说明是 Markdown，弹窗里是纯文本：去掉标题符号、表格线、代码围栏，压到 10 行内 */
+    /** Release 说明是 Markdown，弹窗和公告栏里都是纯文本：去掉标题符号、粗体/反引号、表格线，压到 10 行内 */
     fun plainNotes(md: String): String {
         val lines = md.split('\n')
             .map { it.trim() }
@@ -176,7 +245,8 @@ object UpdateChecker {
             .filter { !it.startsWith("```") }
             .filter { !it.all { ch -> ch == '-' || ch == ' ' } }
             .map { line ->
-                if (line.startsWith("#")) line.trimStart('#').trim() else line
+                val head = if (line.startsWith("#")) line.trimStart('#').trim() else line
+                head.replace("**", "").replace("`", "")
             }
         return lines.take(10).joinToString("\n")
     }
